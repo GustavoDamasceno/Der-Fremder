@@ -33,13 +33,14 @@ Abra o endereço do Vite (geralmente `http://localhost:5173`).
 | Shift | LB / RB | Correr (a pé ou a cavalo) |
 | E | A | Falar / interagir / montar·desmontar / entrar·sair |
 | Tab | Back (View) | Glossário |
+| C | Y | Trocar câmera (padrão, próxima, isométrica) |
 | M | — | Ligar / mutar som |
 | Enter | A / Menu | Avançar diálogos e telas |
 | A–D ou 1–4 | A / B / X / Y | Escolher resposta / piso / porta |
 | ↑↓ / ←→ | D-pad / stick | Destacar opção |
 | Esc | B | Fechar glossário / sair de telas |
 
-A câmera é **fixixa** (ângulo 3/4) e segue o personagem. Em interiores fica mais próxima, com limites por cena (sinagoga, escola, biblioteca).
+A câmera padrão é **fixa** (ângulo 3/4) e segue o personagem. A tecla **C** alterna para uma câmera mais próxima e para uma visão isométrica. No celular, a opção fica no painel de status, abaixo do som. Em interiores fica mais próxima, com limites por cena (sinagoga, escola, biblioteca).
 
 ### Celular (paisagem)
 

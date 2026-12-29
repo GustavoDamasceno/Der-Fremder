@@ -11,7 +11,7 @@ import {
   type PersonRig,
 } from '../world/ShtetlWorld';
 import { performBeat } from '../world/characters/acting';
-import { FixedCameraPlayer } from '../world/FixedCameraPlayer';
+import { FixedCameraPlayer, CAMERA_LABELS } from '../world/FixedCameraPlayer';
 import { UiController } from '../ui/UiController';
 import { Footsteps } from '../audio/Footsteps';
 import { SoundManager } from '../audio/SoundManager';
@@ -94,6 +94,7 @@ export class GameApp {
       onLibraryJoin: (name, code) => this.completeLibraryJoin(name, code),
       onLibraryJoinCancel: () => this.cancelLibraryJoin(),
       onLibraryCoop: () => this.startLibraryCoop(),
+      onCycleCamera: () => CAMERA_LABELS[this.player.cycleCamera()],
     });
     this.ui.setTouch(this.touch);
 

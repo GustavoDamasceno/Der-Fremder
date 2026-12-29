@@ -1499,3 +1499,64 @@ body.hud-compact .hud-body .sound-toggle {
     top: calc(max(0.6rem, env(safe-area-inset-top)) + 3rem);
   }
 }
+
+/* —— Troca de câmera —— */
+.camera-toggle {
+  display: none;
+}
+
+body.hud-compact .camera-toggle {
+  display: block;
+  order: 4;
+  flex-shrink: 0;
+  margin-top: -0.35rem;
+  min-height: 2.5rem;
+  padding: 0.55rem 0.5rem;
+  font-family: 'Press Start 2P', monospace;
+  font-size: 0.5rem;
+  color: #e8d9b8;
+  background: rgba(26, 20, 16, 0.9);
+  border: 2px solid #c9a227;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body.hud-compact .camera-toggle:hover {
+  background: rgba(42, 32, 24, 0.95);
+}
+
+body.hud-compact .hud-body .sound-toggle,
+body.hud-compact .hud-controls {
+  flex-shrink: 0;
+}
+
+.camera-toast {
+  position: absolute;
+  top: 3.4rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.55rem 0.9rem;
+  background: rgba(26, 20, 16, 0.9);
+  color: #e8d9b8;
+  font-size: clamp(0.45rem, 1.2vw, 0.6rem);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+.camera-toast.show {
+  opacity: 1;
+}
+
+/* No computador, os controles ocupam só o espaço livre entre os status */
+body:not(.hud-compact) .hud-controls {
+  position: static;
+  transform: none;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+  text-align: center;
+}

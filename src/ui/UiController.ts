@@ -46,6 +46,8 @@ const ENDINGS: Record<
   },
 };
 
+const DESKTOP_CONTROLS = 'WASD · E interagir · Tab glossário · C câmera · M som';
+
 export type UiMode =
   | 'title'
   | 'banner'
@@ -71,6 +73,8 @@ type Handlers = {
   onLibraryJoin?: (name: string, code: string) => void | Promise<void>;
   onLibraryJoinCancel?: () => void;
   onLibraryCoop?: () => void;
+  /** Alterna a câmera e devolve o nome do novo modo. */
+  onCycleCamera?: () => string;
 };
 
 export class UiController {
@@ -105,6 +109,7 @@ export class UiController {
   private libraryHudEl!: HTMLElement;
   private libraryJoinBusy = false;
   private touch: TouchControls | null = null;
+  private cameraToastTimer = 0;
 
   constructor(root: HTMLElement, handlers: Handlers) {
     this.root = root;
@@ -138,13 +143,15 @@ export class UiController {
           <div class="hud-bar"><i id="sus-fill"></i></div>
           <span id="sus-text">Desconfiança 15%</span>
         </div>
-        <span class="hud-controls" id="lock-hint">WASD / stick · E / A interagir · Tab / Back glossário · M som</span>
+        <span class="hud-controls" id="lock-hint">${DESKTOP_CONTROLS}</span>
         <div class="hud-right">
           <span id="know-text">Saber 0%</span>
           <span class="pad-status hidden" id="pad-status"></span>
         </div>
+        <button type="button" class="camera-toggle" id="camera-toggle">Câmera: padrão</button>
         </div>
       </div>
+      <div class="camera-toast" id="camera-toast" role="status"></div>
       <div class="hint hidden" id="hint"></div>
       <div class="dialogue hidden" id="dialogue">
         <div class="status" id="dlg-status"></div>
@@ -225,7 +232,27 @@ export class UiController {
       soundBtn.classList.toggle('muted', !on);
       soundBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+    const camBtn = this.$('camera-toggle');
+    camBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cycleCamera();
+      camBtn.blur();
+    });
     this.bindCompactHud(soundBtn);
+  }
+
+  private cycleCamera(): void {
+    if (this.mode !== 'playing' && this.mode !== 'dialogue') return;
+    const label = this.handlers.onCycleCamera?.();
+    if (!label) return;
+    const text = `Câmera: ${label}`;
+    this.$('camera-toggle').textContent = text;
+    if (this.hudEl.classList.contains('open')) return;
+    const toast = this.$('camera-toast');
+    toast.textContent = text;
+    toast.classList.add('show');
+    window.clearTimeout(this.cameraToastTimer);
+    this.cameraToastTimer = window.setTimeout(() => toast.classList.remove('show'), 1400);
   }
 
   /** No celular e em telas estreitas, a barra superior vira um painel recolhível. */
@@ -239,7 +266,7 @@ export class UiController {
       const visible = !this.hudEl.classList.contains('hidden');
       if (!compact || !visible) this.setHudOpen(false);
       // O botão de som mora no painel enquanto ele estiver disponível
-      if (compact && visible) { if (soundBtn.parentElement !== body) body.appendChild(soundBtn); }
+      if (compact && visible) { if (soundBtn.parentElement !== body) body.insertBefore(soundBtn, this.$('camera-toggle')); }
       else if (soundBtn.parentElement !== this.root) this.root.prepend(soundBtn);
     };
     toggle.addEventListener('click', (e) => {
@@ -332,6 +359,9 @@ export class UiController {
       if (e.code === 'Escape' && this.mode === 'glossary') {
         this.closeGlossary();
       }
+      if (e.code === 'KeyC' && this.mode === 'playing' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.cycleCamera();
+      }
       if (e.code === 'KeyM') {
         e.preventDefault();
         SoundManager.get().toggle();
@@ -412,6 +442,8 @@ export class UiController {
     }
 
     if (confirmPressed) this.onEnter();
+
+    if (this.mode === 'playing' && pad.justPressed(GP.Y)) this.cycleCamera();
 
     if (pad.justPressed(GP.BACK)) {
       if (this.mode === 'playing' || this.mode === 'glossary') {
@@ -528,7 +560,7 @@ export class UiController {
     this.touch?.setGameplayVisible(true);
     this.lockHintEl.textContent = this.touch?.isEnabled()
       ? 'Joystick andar · E interagir · OK confirmar · ☰ glossário'
-      : 'WASD / stick · E / A interagir · Tab / Back glossário · M som';
+      : DESKTOP_CONTROLS;
     if (opts?.resumeMusic !== false) SoundManager.get().resume();
     this.refreshHud();
   }
