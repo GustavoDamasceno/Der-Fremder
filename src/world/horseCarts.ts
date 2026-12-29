@@ -133,6 +133,11 @@ function cartParts(rng: Rng, kind: Kind = rng.pick(KINDS)): Part[] {
   return parts;
 }
 
+/** Consome o sorteio de uma carroça sem colocá-la no mapa. */
+export function skipParkedCart(rng: Rng): void {
+  cartParts(rng);
+}
+
 export function addParkedCart(frame: Frame, rng: Rng): void {
   for (const p of cartParts(rng)) frame.put(p.shape, p.color, p.x, p.y, p.z, p.sx, p.sy, p.sz, 0, p.rx, p.rz, 'solid', p.s);
 }

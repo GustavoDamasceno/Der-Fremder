@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { cobblePath } from './cobblestone';
 import { InstancedBatch, Rng, shade } from './InstancedBatch';
-import { addParkedCart, CART_LENGTH, CART_WIDTH, CartTraffic } from './horseCarts';
+import { addParkedCart, skipParkedCart, CART_LENGTH, CART_WIDTH, CartTraffic } from './horseCarts';
 import { buildProceduralBuilding, rollBuilding, type BuildingSpec, type BuildingStyle } from './proceduralBuildings';
 
 export type Rect = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -320,19 +320,22 @@ export class CityScape {
     }
 
     // Carroças paradas junto ao meio-fio, fora das rotas centrais
-    const spots: [number, number, number][] = [
-      [-34, 1.8, Math.PI / 2], [-27, -1.8, -Math.PI / 2], [-57.5, -1.8, -Math.PI / 2],
-      [13, 1.8, Math.PI / 2], [38.5, 1.8, Math.PI / 2], [23, -1.8, -Math.PI / 2],
+    // Vagas vazias ainda consomem o sorteio, para manter iguais as demais carroças
+    const spots: [number, number, number, boolean?][] = [
+      [-34, 1.8, Math.PI / 2, true], [-27, -1.8, -Math.PI / 2], [-57.5, -1.8, -Math.PI / 2],
+      [13, 1.8, Math.PI / 2], [38.5, 1.8, Math.PI / 2], [23, -1.8, -Math.PI / 2, true],
       [-1.8, 17.5, Math.PI],
       [57.6, -11, 0], [54.4, -20, Math.PI],
-      [-47.8, 22, Math.PI], [-44.2, 38, 0], [47.8, 24, 0], [44.2, 42, Math.PI],
+      [-47.8, 22, Math.PI, true], [-44.2, 38, 0], [47.8, 24, 0], [44.2, 42, Math.PI, true],
     ];
-    for (const [x, z, rot] of spots) {
+    for (const [x, z, rot, used] of spots) {
       const clear = [-1.8, 0, 1.8].every((o) => {
         const px = x + Math.sin(rot) * o, pz = z + Math.cos(rot) * o;
         return !this.host.isBlocked(px, pz, 1) && !this.host.onRoute(px, pz, 1);
       });
-      if (clear) this.parkedCart(x, z, rot);
+      if (!clear) continue;
+      if (used) this.parkedCart(x, z, rot);
+      else skipParkedCart(this.cartRng);
     }
 
     // Bosque nas bordas
