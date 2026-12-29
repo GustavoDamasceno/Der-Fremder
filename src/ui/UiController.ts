@@ -128,6 +128,12 @@ export class UiController {
       <button type="button" class="sound-toggle" id="sound-toggle" title="Som (M)">Som: ligado</button>
       <div class="crosshair hidden" id="crosshair"></div>
       <div class="hud hidden" id="hud">
+        <button type="button" class="hud-toggle" id="hud-toggle" aria-expanded="false" aria-controls="hud-body">
+          <span class="hud-toggle-bar"><i id="sus-fill-mini"></i></span>
+          <span id="hud-mini">15%</span>
+          <span class="hud-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="hud-body" id="hud-body">
         <div class="hud-bar-wrap">
           <div class="hud-bar"><i id="sus-fill"></i></div>
           <span id="sus-text">Desconfiança 15%</span>
@@ -136,6 +142,7 @@ export class UiController {
         <div class="hud-right">
           <span id="know-text">Saber 0%</span>
           <span class="pad-status hidden" id="pad-status"></span>
+        </div>
         </div>
       </div>
       <div class="hint hidden" id="hint"></div>
@@ -218,6 +225,42 @@ export class UiController {
       soundBtn.classList.toggle('muted', !on);
       soundBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+    this.bindCompactHud(soundBtn);
+  }
+
+  /** No celular e em telas estreitas, a barra superior vira um painel recolhível. */
+  private bindCompactHud(soundBtn: HTMLElement): void {
+    const toggle = this.$('hud-toggle');
+    const body = this.$('hud-body');
+    const narrow = window.matchMedia('(max-width: 700px)');
+    const sync = () => {
+      const compact = narrow.matches || document.body.classList.contains('touch-mode');
+      document.body.classList.toggle('hud-compact', compact);
+      const visible = !this.hudEl.classList.contains('hidden');
+      if (!compact || !visible) this.setHudOpen(false);
+      // O botão de som mora no painel enquanto ele estiver disponível
+      if (compact && visible) { if (soundBtn.parentElement !== body) body.appendChild(soundBtn); }
+      else if (soundBtn.parentElement !== this.root) this.root.prepend(soundBtn);
+    };
+    toggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setHudOpen(!this.hudEl.classList.contains('open'));
+      toggle.blur();
+    });
+    window.addEventListener('pointerdown', (e) => {
+      if (!this.hudEl.contains(e.target as Node)) this.setHudOpen(false);
+    }, true);
+    narrow.addEventListener('change', sync);
+    const watch = new MutationObserver(sync);
+    watch.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    watch.observe(this.hudEl, { attributes: true, attributeFilter: ['class'] });
+    sync();
+  }
+
+  private setHudOpen(open: boolean): void {
+    if (this.hudEl.classList.contains('open') === open) return;
+    this.hudEl.classList.toggle('open', open);
+    this.$('hud-toggle').setAttribute('aria-expanded', String(open));
   }
 
   private $(id: string): HTMLElement {
@@ -483,10 +526,9 @@ export class UiController {
     this.lockHintEl.classList.remove('hidden');
     this.crosshairEl.classList.add('hidden');
     this.touch?.setGameplayVisible(true);
-    if (this.touch?.isEnabled()) {
-      this.lockHintEl.textContent =
-        'Joystick andar · E interagir · OK confirmar · ☰ glossário';
-    }
+    this.lockHintEl.textContent = this.touch?.isEnabled()
+      ? 'Joystick andar · E interagir · OK confirmar · ☰ glossário'
+      : 'WASD / stick · E / A interagir · Tab / Back glossário · M som';
     if (opts?.resumeMusic !== false) SoundManager.get().resume();
     this.refreshHud();
   }
@@ -516,6 +558,11 @@ export class UiController {
           ? '#c47a3a'
           : '#c45c3a';
     sus.textContent = `Desconfiança ${GameState.suspicion}%`;
+    const mini = this.$('sus-fill-mini');
+    mini.style.width = fill.style.width;
+    mini.style.background = fill.style.background;
+    this.$('hud-mini').textContent = `${GameState.suspicion}%`;
+    this.$('hud-toggle').setAttribute('aria-label', `Status: Desconfiança ${GameState.suspicion}%, Saber ${GameState.knowledge}%`);
     know.textContent = `Saber ${GameState.knowledge}%`;
   }
 
@@ -533,6 +580,7 @@ export class UiController {
 
   startDialogue(tree: DialogueTree, npcId: string, fromSecret = false): void {
     this.mode = 'dialogue';
+    this.setHudOpen(false);
     this.fromSecret = fromSecret;
     this.npcId = npcId;
     this.engine = new DialogueEngine(tree);
