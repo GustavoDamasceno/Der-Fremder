@@ -10,6 +10,7 @@ import {
   applyWalkCycle,
   type PersonRig,
 } from '../world/ShtetlWorld';
+import { performBeat } from '../world/characters/acting';
 import { FixedCameraPlayer } from '../world/FixedCameraPlayer';
 import { UiController } from '../ui/UiController';
 import { Footsteps } from '../audio/Footsteps';
@@ -19,6 +20,7 @@ import { TouchControls } from '../input/TouchControls';
 import { LibraryRoom } from '../net/LibraryRoom';
 import { LibraryPresence } from '../net/LibraryPresence';
 import * as THREE from 'three';
+import { SceneRenderer } from '../world/lighting';
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 
 export class GameApp {
@@ -39,7 +41,9 @@ export class GameApp {
   private libraryRoom = new LibraryRoom();
   private libraryPresence: LibraryPresence;
   private librarySyncAcc = 0;
-  private defaultPlayerCoat = 0x8a3c3c;
+  private talkingTo: PersonRig | null = null;
+  private inConversation = false;
+  private readonly sceneRenderer: SceneRenderer;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -49,9 +53,9 @@ export class GameApp {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.35;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.labelRenderer = new CSS2DRenderer();
@@ -63,7 +67,9 @@ export class GameApp {
     canvas.parentElement?.appendChild(this.labelRenderer.domElement);
 
     this.world = new ShtetlWorld();
+    this.world.initLighting(this.renderer);
     this.player = new FixedCameraPlayer(canvas);
+    this.sceneRenderer = new SceneRenderer(this.renderer, this.world.scene, this.player.camera);
     this.player.setGamepad(this.gamepad);
     this.player.setTouch(this.touch);
 
@@ -80,6 +86,9 @@ export class GameApp {
       onBannerClosed: () => this.afterBanner(),
       onChapterContinue: () => this.advanceChapter(),
       onDialogueFinished: () => this.afterDialogue(),
+      onDialogueBeat: (beat) => {
+        if (this.inConversation) performBeat(beat, this.playerRig, this.talkingTo);
+      },
       onRequestTitle: () => this.toTitle(),
       onSecretDialogue: () => this.ui.startSecretDialogue(),
       onLibraryJoin: (name, code) => this.completeLibraryJoin(name, code),
@@ -94,6 +103,7 @@ export class GameApp {
 
   private onResize(): void {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.sceneRenderer.setSize(window.innerWidth, window.innerHeight);
     this.labelRenderer.setSize(window.innerWidth, window.innerHeight);
     this.player.resize();
   }
@@ -103,6 +113,7 @@ export class GameApp {
     const pos = prev.position.clone();
     const rotY = prev.rotation.y;
     this.world.scene.remove(prev);
+    this.playerRig.dispose();
     this.libraryPresence.detachLocalName();
     this.playerRig = makePerson('player', coat != null ? { coat } : undefined);
     this.playerRig.root.position.copy(pos);
@@ -111,6 +122,7 @@ export class GameApp {
   }
 
   private startNewGame(opts?: { mobile?: boolean }): void {
+    this.world.dayNight.setHour(10);
     this.touch.setEnabled(!!opts?.mobile);
     this.footsteps.unlock();
     SoundManager.get().unlock();
@@ -267,7 +279,18 @@ export class GameApp {
       return;
     }
 
+    this.talkingTo = this.world.beginConversation(target.id);
+    this.inConversation = true;
+    this.player.facing = Math.atan2(target.position.x - this.player.position.x, target.position.z - this.player.position.z);
     this.ui.startDialogue(tree, target.id);
+  }
+
+  private endConversation(): void {
+    if (!this.inConversation) return;
+    this.inConversation = false;
+    this.talkingTo = null;
+    this.world.endConversation();
+    this.playerRig.relax();
   }
 
   private async completeLibraryJoin(name: string, code: string): Promise<void> {
@@ -350,7 +373,7 @@ export class GameApp {
     this.libraryPresence.clear();
     await this.libraryRoom.leave();
     this.ui.hideLibraryHud();
-    this.rebuildPlayerRig(this.defaultPlayerCoat);
+    this.rebuildPlayerRig();
 
     if (this.world.isInLibraryScene()) {
       this.world.setLibraryMode(false);
@@ -460,27 +483,27 @@ export class GameApp {
       moving: canMove && this.player.moving,
     });
 
+    if (this.ui.currentMode !== 'dialogue') this.endConversation();
     const moving = canMove && this.player.moving && !mounted;
-    this.playerRig.root.position.x = this.player.position.x;
-    this.playerRig.root.position.z = this.player.position.z;
-    this.playerRig.root.rotation.y = this.player.facing;
+    const body = this.playerRig.root;
+    body.position.x = this.player.position.x;
+    body.position.z = this.player.position.z;
+    const turn = Math.atan2(Math.sin(this.player.facing - body.rotation.y), Math.cos(this.player.facing - body.rotation.y));
+    body.rotation.y = mounted ? this.player.facing : body.rotation.y + turn * Math.min(1, dt * 14);
 
     if (mounted) {
       // Pose sentada na sela
-      this.playerRig.root.position.y = 1.15;
-      this.playerRig.legL.rotation.x = -0.95;
-      this.playerRig.legR.rotation.x = -0.95;
-      this.playerRig.armL.rotation.x = -0.4;
-      this.playerRig.armR.rotation.x = -0.4;
-      this.playerRig.armL.rotation.z = 0.25;
-      this.playerRig.armR.rotation.z = -0.25;
+      body.position.y = 0.45 + this.world.getRideBob();
+      this.playerRig.play('ride', 0.25);
+      this.playerRig.update(dt);
       this.footsteps.update(this.walkPhase.value, false);
       this.footsteps.updateHorse(
         this.world.getRidePhase(),
         canMove && this.player.moving,
       );
     } else {
-      applyWalkCycle(this.playerRig, moving, dt, this.walkPhase);
+      if (this.playerRig.pose === 'ride') this.playerRig.relax(0.25);
+      applyWalkCycle(this.playerRig, moving, dt, this.walkPhase, { run: this.player.sprinting });
       this.footsteps.update(this.walkPhase.value, moving);
       this.footsteps.updateHorse(0, false);
     }
@@ -515,9 +538,12 @@ export class GameApp {
         this.libraryPresence.getRemotePositions(),
       );
       this.libraryPresence.setSpeakingLevels(localLevel, peerLevels);
+      this.playerRig.speaking = this.libraryRoom.micOn && localLevel > 0.08;
     }
 
-    this.renderer.render(this.world.scene, this.player.camera);
+    this.world.updateDayNight(dt, this.playing);
+    this.sceneRenderer.bloomStrength = this.world.bloom;
+    this.sceneRenderer.render(dt);
     this.labelRenderer.render(this.world.scene, this.player.camera);
     requestAnimationFrame((t) => this.frame(t));
   }

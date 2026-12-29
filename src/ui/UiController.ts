@@ -1,5 +1,6 @@
 import type { DialogueTree } from '../data/dialogue/chapter1';
 import type { PracticeTopic } from '../data/practice';
+import type { DialogueBeat } from '../world/characters/acting';
 import { DialogueEngine } from '../systems/DialogueEngine';
 import { GameState, type EndingId } from '../state/GameState';
 import { secretFinale } from '../data/dialogue/chapter5';
@@ -64,6 +65,7 @@ type Handlers = {
   onBannerClosed: () => void;
   onChapterContinue: () => void;
   onDialogueFinished: () => void;
+  onDialogueBeat?: (beat: DialogueBeat) => void;
   onRequestTitle: () => void;
   onSecretDialogue: () => void;
   onLibraryJoin?: (name: string, code: string) => void | Promise<void>;
@@ -76,6 +78,7 @@ export class UiController {
   private mode: UiMode = 'title';
   private engine: DialogueEngine | null = null;
   private npcId = '';
+  private treeId = '';
   private fromSecret = false;
   private phase: 'turn' | 'reaction' | 'closing' = 'turn';
   private pendingDone = false;
@@ -533,6 +536,7 @@ export class UiController {
     this.fromSecret = fromSecret;
     this.npcId = npcId;
     this.engine = new DialogueEngine(tree);
+    this.treeId = tree.id;
     this.phase = 'turn';
     this.pendingDone = false;
     this.pendingPractice = null;
@@ -549,6 +553,7 @@ export class UiController {
     if (!this.engine) return;
     this.phase = 'turn';
     const turn = this.engine.current();
+    this.handlers.onDialogueBeat?.({ kind: 'turn', treeId: this.treeId, turn });
     this.$('dlg-status').textContent = `Desconfiança ${GameState.suspicion}%`;
     this.$('dlg-speaker').textContent = turn.speaker;
 
@@ -593,6 +598,7 @@ export class UiController {
     if (!option) return;
 
     const result = this.engine.applyOption(option);
+    this.handlers.onDialogueBeat?.({ kind: 'reaction', treeId: this.treeId, option, suspicion: GameState.suspicion });
     this.pendingDone = result.done;
     if (result.openPractice) this.pendingPractice = result.openPractice;
     this.phase = 'reaction';

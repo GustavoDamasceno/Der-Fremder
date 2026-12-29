@@ -1,8 +1,33 @@
+import { makeLake } from './lake';
 import * as THREE from 'three';
 import type { NpcId } from '../content/chapterFlow';
 import { GameState } from '../state/GameState';
 import { DynamicGrass, type GrassPlayerState } from './DynamicGrass';
-import { CARTOON, getToonGradient, toonMat } from './cartoonLook';
+import { bakeSurfaces, pbrEnv, placeholder, tag, type Surface } from './pbr';
+import { EnvironmentLighting, SkyDome, type LightEnv } from './lighting';
+import { DayNightCycle } from './dayNight';
+import { NightLights, nightEnv, withNightLighting } from './nightLights';
+import { CityScape, roadRects } from './cityScape';
+import { cobblePath } from './cobblestone';
+import type { PersonStyle } from './characters/cast';
+import { CLOTH_RANGE, makePerson, CharacterRig, type MakePersonOpts } from './characters/CharacterRig';
+import { updateWind, type Obstacle } from './characters/cloth';
+
+export type PersonRig = CharacterRig;
+
+/** Avança a animação do personagem: caminhada, corrida ou repouso. */
+export function applyWalkCycle(
+  rig: PersonRig,
+  moving: boolean,
+  dt: number,
+  phaseRef: { value: number },
+  opts?: { run?: boolean; speed?: number },
+): void {
+  rig.locomote(moving, dt, phaseRef, opts);
+}
+
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+import { buildProceduralBuilding, rollBuilding, type BuildingOptions, type BuildingStyle } from './proceduralBuildings';
 
 export interface Collider {
   minX: number;
@@ -70,28 +95,47 @@ export type RideableHorse = {
 };
 
 const COLORS = {
-  grass: CARTOON.grass,
-  grassDark: CARTOON.grassDark,
-  path: CARTOON.path,
-  pathDark: CARTOON.pathDark,
-  wall: CARTOON.wall,
-  wallShade: CARTOON.wallShade,
-  roof: CARTOON.roof,
-  roofDark: CARTOON.roofDark,
-  wood: CARTOON.wood,
-  woodLight: CARTOON.woodLight,
-  stone: CARTOON.stone,
-  stoneDark: CARTOON.stoneDark,
-  leaf: CARTOON.leaf,
-  leafLight: CARTOON.leafLight,
-  gold: CARTOON.gold,
-  skin: CARTOON.skin,
-  cream: CARTOON.cream,
+  grass: 0x6f8048,
+  grassDark: 0x66763f,
+  wall: 0xe8dcc4,
+  wallShade: 0xd8c8ac,
+  roof: 0x9a4a38,
+  wood: 0x8a5c3a,
+  woodLight: 0xa87a50,
+  stone: 0xa8a296,
+  stoneDark: 0x847e74,
+  leaf: 0x5a7a3a,
+  gold: 0xd8b060,
+  cream: 0xf0e6d0,
 };
 
-function mat(color: number): THREE.MeshToonMaterial {
-  return toonMat(color);
-}
+const LAMP_WARM = new THREE.Color(0xffc890);
+const BACKDROP = { shul: 0x3a2e26, school: 0xb8a888, library: 0x30241c };
+
+/** Superfície padrão de cada cor usada nos objetos do cenário. */
+const SURFACE_OF = new Map<number, Surface>();
+const assign = (s: Surface, ...cs: number[]) => cs.forEach((c) => SURFACE_OF.set(c, s));
+assign('metal', COLORS.gold, 0xe8c860, 0xc9a227);
+assign('masonry', COLORS.stone);
+assign('stone', COLORS.stoneDark, 0x6a5a4a, 0x5a4a3a);
+assign('lamp', 0xffc14a, 0xfff0a0, 0xffb060, 0xffe080, 0xffe8a8);
+assign('glass', 0x4a6a9a, 0x7eb6a0, 0x7eb6d9, 0x6a9ad4);
+assign('roof', 0x2f5f9a, 0x2f5f4a, 0x244a3a, 0x2f4f8a, 0x243a6a);
+assign('plaster', COLORS.wallShade, COLORS.cream, 0xe8dcc8, 0xe0d4bc, 0xd4c8b0, 0xf5ecd8, 0xe8dcc0, 0xefe4ce, 0xfff4e4);
+assign('paper', 0xf5f0e6, 0xf0ebe0, 0xe8d9b8, 0xd8c8a0);
+assign('heavyWool', 0x6a1a2a, 0x8a3a3a, 0x6a3a55, 0x3a5a6a);
+assign('canvas', 0xc45c3a, 0xe8e0d0, 0xe0d8c8);
+assign('ceramic', 0x2a2a32, 0x3a6a5a);
+assign('foliage', COLORS.leaf, 0x3a8a4a, 0xc45c6a, 0xe8d45a, 0x7a9e4a, 0x3a6a38, 0x4a7a40, 0xe08030, 0x6a3a8a);
+assign('matte', 0xd4a060, 0xc49050, 0xe0b070, 0xe8c888, 0xd4a860, 0x3a3a38);
+assign('leather', 0x2a1a12, 0x6b3a55, 0x3a6a8a, 0x5a3a2a, 0x5a3020, 0x3a2418, 0x2a1a10);
+assign('water', 0x4a7a9a, 0x3a6a82, 0x2a4a62, 0x6a9aaa);
+assign('dirt', 0x8a7850);
+assign('timber', 0x6b4a2e, 0x4a2e18, 0x5a3a1e);
+
+/** Superfície forçada durante a montagem de um grupo de peças. */
+let forced: Surface | null = null;
+const surfaceOf = (c: number): Surface => forced ?? SURFACE_OF.get(c) ?? 'wood';
 
 function box(
   w: number,
@@ -101,8 +145,9 @@ function box(
   x: number,
   y: number,
   z: number,
+  surface?: Surface,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+  const mesh = tag(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), placeholder), color, surface ?? surfaceOf(color));
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -118,756 +163,16 @@ function cyl(
   y: number,
   z: number,
   segments = 10,
+  surface?: Surface,
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(rTop, rBot, h, segments),
-    mat(color),
-  );
+  const mesh = tag(new THREE.Mesh(
+    new THREE.CylinderGeometry(rTop, rBot, h, Math.max(segments, rBot > 0.3 ? 24 : 10)),
+    placeholder,
+  ), color, surface ?? surfaceOf(color));
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
-}
-
-type PersonStyle =
-  | 'rivke'
-  | 'yankev'
-  | 'tsipe'
-  | 'shloyme'
-  | 'player'
-  | 'mendl'
-  | 'khaye'
-  | 'berl'
-  | 'sora'
-  | 'leib'
-  | 'dina'
-  | 'hazan'
-  | 'baal'
-  | 'rav'
-  | 'soyker'
-  | 'rokhel'
-  | 'feldsher'
-  | 'melamed'
-  | 'shnayder'
-  | 'freyde'
-  | 'motl';
-
-export type PersonRig = {
-  root: THREE.Group;
-  legL: THREE.Group;
-  legR: THREE.Group;
-  armL: THREE.Group;
-  armR: THREE.Group;
-};
-
-type FaceOpts = {
-  skin: number;
-  eyeWhite?: number;
-  iris: number;
-  brow: number;
-  lip: number;
-  /** Expressão: boca um pouco aberta / sorriso. */
-  smile?: number;
-  /** Sobrancelhas mais baixas (mais velho / sério). */
-  browDrop?: number;
-};
-
-/** Rosto low-poly legível da câmera 3/4. */
-function makeFace(opts: FaceOpts): THREE.Group {
-  const face = new THREE.Group();
-  const white = opts.eyeWhite ?? 0xf5f0e8;
-  const smile = opts.smile ?? 0.02;
-  const browY = 1.78 - (opts.browDrop ?? 0);
-
-  for (const side of [-1, 1] as const) {
-    // Globo ocular
-    face.add(box(0.07, 0.055, 0.04, white, side * 0.08, 1.74, 0.18));
-    // Íris + pupila
-    face.add(box(0.045, 0.04, 0.03, opts.iris, side * 0.08, 1.74, 0.2));
-    face.add(box(0.02, 0.02, 0.02, 0x1a1210, side * 0.08, 1.74, 0.215));
-    // Sobrancelha
-    face.add(box(0.09, 0.025, 0.03, opts.brow, side * 0.085, browY, 0.19));
-  }
-
-  // Nariz
-  face.add(box(0.05, 0.08, 0.07, opts.skin, 0, 1.68, 0.21));
-  face.add(box(0.07, 0.03, 0.04, opts.skin, 0, 1.64, 0.23));
-
-  // Boca
-  face.add(box(0.1, 0.025, 0.03, opts.lip, 0, 1.58 + smile * 0.3, 0.2));
-  if (smile > 0.03) {
-    face.add(box(0.12, 0.015, 0.02, opts.lip, 0, 1.565, 0.195));
-  }
-
-  // Bochechas leves
-  face.add(box(0.05, 0.04, 0.03, 0xe0a888, -0.14, 1.64, 0.16));
-  face.add(box(0.05, 0.04, 0.03, 0xe0a888, 0.14, 1.64, 0.16));
-
-  // Orelhas
-  face.add(box(0.04, 0.07, 0.05, opts.skin, -0.22, 1.7, 0.02));
-  face.add(box(0.04, 0.07, 0.05, opts.skin, 0.22, 1.7, 0.02));
-
-  return face;
-}
-
-/** Payot — cachos laterais tradicionais. */
-function makePayot(hair: number, length = 0.35): THREE.Group {
-  const g = new THREE.Group();
-  for (const side of [-1, 1] as const) {
-    const curl = new THREE.Group();
-    curl.position.set(side * 0.2, 1.68, 0.06);
-    for (let i = 0; i < 4; i++) {
-      const bead = new THREE.Mesh(
-        new THREE.SphereGeometry(0.045 - i * 0.004, 8, 8),
-        mat(hair),
-      );
-      bead.position.set(side * 0.02 * i, -i * (length / 4), 0.02 * Math.sin(i));
-      curl.add(bead);
-    }
-    g.add(curl);
-  }
-  return g;
-}
-
-function makeBeard(
-  color: number,
-  length: 'short' | 'full' | 'long',
-): THREE.Group {
-  const g = new THREE.Group();
-  if (length === 'short') {
-    // Bigode + queixo
-    g.add(box(0.16, 0.04, 0.06, color, 0, 1.6, 0.2));
-    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), mat(color));
-    chin.position.set(0, 1.52, 0.16);
-    chin.scale.set(1.1, 0.9, 0.75);
-    g.add(chin);
-  } else if (length === 'full') {
-    const beard = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), mat(color));
-    beard.position.set(0, 1.48, 0.14);
-    beard.scale.set(1.05, 1.25, 0.85);
-    g.add(beard);
-    g.add(box(0.18, 0.05, 0.06, color, 0, 1.62, 0.2));
-    // Laterais
-    g.add(box(0.06, 0.22, 0.08, color, -0.16, 1.55, 0.1));
-    g.add(box(0.06, 0.22, 0.08, color, 0.16, 1.55, 0.1));
-  } else {
-    // Barba longa de reb
-    const beard = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), mat(color));
-    beard.position.set(0, 1.42, 0.12);
-    beard.scale.set(1.1, 1.7, 0.9);
-    g.add(beard);
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), mat(color));
-    tip.position.set(0, 1.18, 0.14);
-    tip.scale.set(0.9, 1.2, 0.7);
-    g.add(tip);
-    g.add(box(0.2, 0.05, 0.06, color, 0, 1.64, 0.2));
-    g.add(box(0.07, 0.35, 0.1, color, -0.17, 1.48, 0.08));
-    g.add(box(0.07, 0.35, 0.1, color, 0.17, 1.48, 0.08));
-  }
-  return g;
-}
-
-/** Lenço / tichel feminino. */
-function makeTichel(color: number, accent: number): THREE.Group {
-  const g = new THREE.Group();
-  const wrap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.26, 12, 10),
-    mat(color),
-  );
-  wrap.position.set(0, 1.82, -0.02);
-  wrap.scale.set(1.05, 0.7, 1.05);
-  g.add(wrap);
-  // Queda atrás
-  g.add(box(0.4, 0.35, 0.12, color, 0, 1.7, -0.2));
-  // Nó / faixa na frente
-  g.add(box(0.32, 0.06, 0.08, accent, 0, 1.78, 0.18));
-  return g;
-}
-
-/** Sefer Torah — rolos + manto, para o rabino segurar. */
-function makeSeferTorah(): THREE.Group {
-  const g = new THREE.Group();
-  // Manto (meil)
-  g.add(box(0.52, 0.82, 0.32, 0x1a2a6a, 0, 0, 0));
-  g.add(box(0.56, 0.07, 0.36, COLORS.gold, 0, 0.32, 0));
-  g.add(box(0.56, 0.05, 0.36, COLORS.gold, 0, -0.28, 0));
-  const star = makeStarOfDavid(0.16, COLORS.gold);
-  star.position.set(0, 0.02, 0.18);
-  g.add(star);
-  // Atzei chaim (eixos de madeira)
-  g.add(cyl(0.055, 0.055, 1.12, 0xc4a882, -0.16, 0, 0, 8));
-  g.add(cyl(0.055, 0.055, 1.12, 0xc4a882, 0.16, 0, 0, 8));
-  // Pomo / coroa nos eixos
-  for (const sx of [-0.16, 0.16] as const) {
-    g.add(cyl(0.085, 0.085, 0.1, COLORS.gold, sx, 0.6, 0, 8));
-    g.add(cyl(0.085, 0.085, 0.1, COLORS.gold, sx, -0.6, 0, 8));
-  }
-  g.add(box(0.48, 0.05, 0.1, COLORS.gold, 0, 0.7, 0));
-  return g;
-}
-
-export type MakePersonOpts = {
-  /** Cor do casaco (ex.: sala multiplayer). */
-  coat?: number;
-};
-
-function makePerson(style: PersonStyle, opts?: MakePersonOpts): PersonRig {
-  const g = new THREE.Group();
-
-  type Pal = {
-    coat: number;
-    accent: number;
-    hair: number;
-    skin: number;
-    iris: number;
-    lip: number;
-    pants: number;
-  };
-  const palette: Record<PersonStyle, Pal> = {
-    // Rivke — dona da hospedaria, tichel claro, vestido vinho
-    rivke: {
-      coat: 0x6b3a55,
-      accent: 0xc4a882,
-      hair: 0xb8b0a8,
-      skin: 0xe2b890,
-      iris: 0x4a6a4a,
-      lip: 0xa85a5a,
-      pants: 0x3a2a32,
-    },
-    // Yankev — padeiro, casaco marrom, avental, kipá + boné
-    yankev: {
-      coat: 0x6e4228,
-      accent: 0xd8c9a8,
-      hair: 0x2a1c14,
-      skin: 0xd4a878,
-      iris: 0x3a4a6a,
-      lip: 0x8a5048,
-      pants: 0x2a2420,
-    },
-    // Tsipe — jovem, vestido azul, lenço floral
-    tsipe: {
-      coat: 0x3a6a8a,
-      accent: 0xc45c7a,
-      hair: 0x3a2418,
-      skin: 0xe8c4a0,
-      iris: 0x4a5a8a,
-      lip: 0xb85a68,
-      pants: 0x2a2a32,
-    },
-    // Reb Shloyme — kapote preta, chapéu, barba longa
-    shloyme: {
-      coat: 0x1c1c1c,
-      accent: 0xe8e4dc,
-      hair: 0xdcd8d0,
-      skin: 0xd8b090,
-      iris: 0x3a3a4a,
-      lip: 0x8a6a60,
-      pants: 0x141414,
-    },
-    // Jogador — viajante / fremder com cara de jovem judeu
-    player: {
-      coat: 0x8a3c3c,
-      accent: 0x2f4a6e,
-      hair: 0x1e1814,
-      skin: 0xe0b890,
-      iris: 0x3a5a4a,
-      lip: 0x9a5a55,
-      pants: 0x2a2a32,
-    },
-    // Moradores secundários
-    mendl: {
-      coat: 0x4a5a48,
-      accent: 0xc4b08a,
-      hair: 0xb0a898,
-      skin: 0xd4a878,
-      iris: 0x4a5a3a,
-      lip: 0x8a6058,
-      pants: 0x2a2a28,
-    },
-    khaye: {
-      coat: 0x6a4a3a,
-      accent: 0xd8c4a0,
-      hair: 0x8a8078,
-      skin: 0xe0b890,
-      iris: 0x5a4a3a,
-      lip: 0xa85a58,
-      pants: 0x3a2a32,
-    },
-    berl: {
-      coat: 0x3a5a6a,
-      accent: 0xc9a227,
-      hair: 0x2a1c14,
-      skin: 0xe8c4a0,
-      iris: 0x3a5a6a,
-      lip: 0x9a5a55,
-      pants: 0x2a2a32,
-    },
-    sora: {
-      coat: 0x7a4a6a,
-      accent: 0xe8c070,
-      hair: 0x4a2a18,
-      skin: 0xe8c8a8,
-      iris: 0x5a6a4a,
-      lip: 0xb85a68,
-      pants: 0x2a2a32,
-    },
-    leib: {
-      coat: 0x5a4a3a,
-      accent: 0x8a7050,
-      hair: 0x3a2a1c,
-      skin: 0xd8b090,
-      iris: 0x4a4a3a,
-      lip: 0x8a6058,
-      pants: 0x2a2420,
-    },
-    dina: {
-      coat: 0x5a6a5a,
-      accent: 0xd4a080,
-      hair: 0x5a3a28,
-      skin: 0xe4c0a0,
-      iris: 0x4a5a4a,
-      lip: 0xa85a60,
-      pants: 0x3a2a32,
-    },
-    // Hazan — preto + talit
-    hazan: {
-      coat: 0x1a1a1a,
-      accent: 0xf0ebe0,
-      hair: 0x2a2a2a,
-      skin: 0xd8b090,
-      iris: 0x3a3a4a,
-      lip: 0x8a6058,
-      pants: 0x141414,
-    },
-    // Membro da sinagoga com talit
-    baal: {
-      coat: 0x3a3a48,
-      accent: 0xf0ebe0,
-      hair: 0x4a3a28,
-      skin: 0xe0b890,
-      iris: 0x4a5a4a,
-      lip: 0x8a5a55,
-      pants: 0x2a2a32,
-    },
-    // Rabino — kapote preta, barba, sefer
-    rav: {
-      coat: 0x121212,
-      accent: 0xe8e4dc,
-      hair: 0xd8d4cc,
-      skin: 0xd4a878,
-      iris: 0x3a3a4a,
-      lip: 0x8a6a60,
-      pants: 0x0e0e0e,
-    },
-    // Mercador do mark
-    soyker: {
-      coat: 0x5a4030,
-      accent: 0xc9a227,
-      hair: 0x3a2a1c,
-      skin: 0xd8b090,
-      iris: 0x4a5a3a,
-      lip: 0x8a6058,
-      pants: 0x2a2420,
-    },
-    // Fregadeira no mercado
-    rokhel: {
-      coat: 0x6a4a5a,
-      accent: 0xd8c090,
-      hair: 0x4a3a28,
-      skin: 0xe4c0a0,
-      iris: 0x5a4a3a,
-      lip: 0xa85a60,
-      pants: 0x3a2a32,
-    },
-    // Feldsher — clínico do shpitol
-    feldsher: {
-      coat: 0xe8e0d0,
-      accent: 0xa83c3c,
-      hair: 0xb0a898,
-      skin: 0xd4a878,
-      iris: 0x3a4a5a,
-      lip: 0x8a6058,
-      pants: 0x3a3a40,
-    },
-    // Melamed — mestre do cheder
-    melamed: {
-      coat: 0x3a4a48,
-      accent: 0xc4b08a,
-      hair: 0xc8c0b0,
-      skin: 0xd8b090,
-      iris: 0x4a4a3a,
-      lip: 0x8a6a60,
-      pants: 0x2a2a28,
-    },
-    // Alfaiate da oficina
-    shnayder: {
-      coat: 0x4a5a6a,
-      accent: 0xc9a227,
-      hair: 0x2a2a28,
-      skin: 0xd4a878,
-      iris: 0x3a4a5a,
-      lip: 0x8a6058,
-      pants: 0x2a3038,
-    },
-    // Vizinha do norte
-    freyde: {
-      coat: 0x5a3a48,
-      accent: 0xd8b878,
-      hair: 0x3a2a20,
-      skin: 0xe0b898,
-      iris: 0x4a3a2a,
-      lip: 0xa85a58,
-      pants: 0x3a2a30,
-    },
-    // Rapaz ajudante no mark
-    motl: {
-      coat: 0x3a5a48,
-      accent: 0xc4a060,
-      hair: 0x4a3a28,
-      skin: 0xe0b898,
-      iris: 0x4a5a3a,
-      lip: 0x8a6058,
-      pants: 0x2a3a32,
-    },
-  };
-  const p = { ...palette[style] };
-  if (opts?.coat != null) p.coat = opts.coat;
-  const isWoman =
-    style === 'rivke' ||
-    style === 'tsipe' ||
-    style === 'khaye' ||
-    style === 'sora' ||
-    style === 'dina' ||
-    style === 'rokhel' ||
-    style === 'freyde';
-
-  // —— Pernas ——
-  const legL = new THREE.Group();
-  legL.position.set(-0.13, 0.55, 0);
-  legL.add(cyl(0.085, 0.095, 0.55, p.pants, 0, -0.28, 0, 6));
-  legL.add(box(0.2, 0.1, 0.3, 0x1a1410, 0, -0.55, 0.05));
-  g.add(legL);
-
-  const legR = new THREE.Group();
-  legR.position.set(0.13, 0.55, 0);
-  legR.add(cyl(0.085, 0.095, 0.55, p.pants, 0, -0.28, 0, 6));
-  legR.add(box(0.2, 0.1, 0.3, 0x1a1410, 0, -0.55, 0.05));
-  g.add(legR);
-
-  // —— Corpo / vestimenta ——
-  if (isWoman) {
-    const skirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.36, 0.5, 0.85, 12),
-      mat(style === 'rivke' ? p.coat : p.coat),
-    );
-    skirt.position.y = 0.78;
-    skirt.castShadow = true;
-    g.add(skirt);
-    // Blusa
-    g.add(cyl(0.26, 0.3, 0.5, p.coat, 0, 1.35, 0, 10));
-    // Avental
-    const apronColor = style === 'rivke' ? p.accent : 0xe8dcc8;
-    g.add(box(0.42, 0.55, 0.08, apronColor, 0, 1.05, 0.28));
-    g.add(box(0.5, 0.06, 0.06, p.accent, 0, 1.32, 0.26));
-    // Gola / lenço no peito
-    g.add(box(0.28, 0.08, 0.2, COLORS.cream, 0, 1.52, 0.18));
-  } else if (style === 'shloyme' || style === 'hazan' || style === 'rav') {
-    // Kapote / casaco longo
-    const coat = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.34, 0.42, 1.35, 12),
-      mat(p.coat),
-    );
-    coat.position.y = 0.95;
-    coat.castShadow = true;
-    g.add(coat);
-    if (style === 'shloyme' || style === 'rav') {
-      g.add(box(0.5, 0.08, 0.08, p.accent, 0, 1.45, 0.3));
-      g.add(box(0.08, 0.55, 0.06, p.accent, -0.2, 1.15, 0.32));
-      g.add(box(0.08, 0.55, 0.06, p.accent, 0.2, 1.15, 0.32));
-      for (const by of [1.35, 1.15, 0.95]) {
-        g.add(box(0.04, 0.04, 0.04, 0xc9a227, 0, by, 0.36));
-      }
-    }
-  } else {
-    // Casaco de homem (Yankev / jogador)
-    const torso = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.3, 0.55, 4, 10),
-      mat(p.coat),
-    );
-    torso.position.y = 1.08;
-    torso.castShadow = true;
-    g.add(torso);
-    // Colete / peito
-    g.add(box(0.35, 0.5, 0.12, p.accent, 0, 1.15, 0.22));
-    if (style === 'yankev') {
-      // Avental de padeiro
-      g.add(box(0.48, 0.65, 0.06, 0xe8e0d0, 0, 0.95, 0.32));
-      g.add(box(0.5, 0.06, 0.06, 0xc4b08a, 0, 1.28, 0.3));
-    }
-    if (style === 'player') {
-      // Cinto de viajante
-      g.add(box(0.62, 0.07, 0.08, 0x3a2a18, 0, 0.85, 0.05));
-      g.add(box(0.08, 0.08, 0.06, 0xc9a227, 0, 0.85, 0.32));
-    }
-    if (style === 'mendl') {
-      // Cachecol / faixa de idoso
-      g.add(box(0.4, 0.12, 0.2, p.accent, 0, 1.5, 0.2));
-    }
-    if (style === 'berl') {
-      g.add(box(0.55, 0.06, 0.08, 0x3a2a18, 0, 0.88, 0.05));
-    }
-    if (style === 'baal') {
-      g.add(box(0.55, 0.06, 0.08, 0x2a2a2a, 0, 0.88, 0.05));
-    }
-    if (style === 'soyker') {
-      // Avental de mercador + bolsa
-      g.add(box(0.48, 0.55, 0.06, 0xd8c9a8, 0, 1.0, 0.3));
-      g.add(box(0.28, 0.22, 0.16, 0x4a3020, 0.28, 0.95, 0.28));
-      g.add(box(0.08, 0.08, 0.06, 0xc9a227, 0.28, 0.95, 0.38));
-    }
-    if (style === 'feldsher') {
-      g.add(box(0.55, 0.08, 0.08, p.accent, 0, 1.35, 0.28));
-      g.add(box(0.2, 0.2, 0.06, p.accent, 0, 1.15, 0.32));
-    }
-    if (style === 'melamed') {
-      g.add(box(0.4, 0.12, 0.18, p.accent, 0, 1.48, 0.22));
-    }
-  }
-
-  // Talit gadol (hazan, membros e rabino)
-  if (style === 'hazan' || style === 'baal' || style === 'rav') {
-    const tallit = 0xf2ede4;
-    const stripe =
-      style === 'hazan' ? 0x1a2a6a : style === 'rav' ? 0x1a3a5a : 0x2a2a2a;
-    g.add(box(0.72, 0.1, 0.55, tallit, 0, 1.5, 0.02));
-    g.add(box(0.72, 0.04, 0.55, stripe, 0, 1.44, 0.02));
-    g.add(box(0.72, 0.03, 0.55, stripe, 0, 1.55, 0.02));
-    // Quedas laterais
-    g.add(box(0.1, 0.75, 0.4, tallit, -0.4, 1.12, 0.02));
-    g.add(box(0.1, 0.75, 0.4, tallit, 0.4, 1.12, 0.02));
-    g.add(box(0.1, 0.04, 0.4, stripe, -0.4, 0.85, 0.02));
-    g.add(box(0.1, 0.04, 0.4, stripe, 0.4, 0.85, 0.02));
-    // Tzitzit simples
-    for (const sx of [-0.42, 0.42] as const) {
-      g.add(box(0.02, 0.2, 0.02, tallit, sx, 0.7, 0.18));
-      g.add(box(0.02, 0.2, 0.02, tallit, sx, 0.7, -0.12));
-    }
-  }
-
-  // —— Braços ——
-  const sleeve = isWoman ? p.coat : style === 'shloyme' ? p.coat : p.coat;
-  const armL = new THREE.Group();
-  armL.position.set(-0.4, 1.48, 0);
-  armL.add(cyl(0.075, 0.085, 0.55, sleeve, 0, -0.28, 0, 6));
-  armL.add(box(0.1, 0.1, 0.1, p.skin, 0, -0.58, 0)); // mão
-  armL.rotation.z = 0.18;
-  g.add(armL);
-
-  const armR = new THREE.Group();
-  armR.position.set(0.4, 1.48, 0);
-  armR.add(cyl(0.075, 0.085, 0.55, sleeve, 0, -0.28, 0, 6));
-  armR.add(box(0.1, 0.1, 0.1, p.skin, 0, -0.58, 0));
-  armR.rotation.z = -0.18;
-  g.add(armR);
-
-  // Rabino segura o Sefer Torah à frente
-  if (style === 'rav') {
-    armL.rotation.x = -1.2;
-    armL.rotation.z = 0.42;
-    armR.rotation.x = -1.2;
-    armR.rotation.z = -0.42;
-    const sefer = makeSeferTorah();
-    sefer.position.set(0, 1.12, 0.48);
-    g.add(sefer);
-  }
-
-  // —— Cabeça + rosto ——
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.23, 14, 14),
-    mat(p.skin),
-  );
-  head.position.y = 1.72;
-  head.castShadow = true;
-  g.add(head);
-
-  const faceOpts: FaceOpts = {
-    skin: p.skin,
-    iris: p.iris,
-    brow: p.hair,
-    lip: p.lip,
-    smile:
-      style === 'player' || style === 'berl' || style === 'sora' || style === 'dina' || style === 'soyker' || style === 'motl'
-        ? 0.06
-        : style === 'yankev' || style === 'tsipe' || style === 'leib' || style === 'rokhel' || style === 'freyde'
-          ? 0.05
-          : style === 'rivke' || style === 'khaye'
-            ? 0.03
-            : 0.01,
-    browDrop:
-      style === 'shloyme' || style === 'mendl' || style === 'rav' || style === 'melamed' || style === 'shnayder'
-        ? 0.03
-        : style === 'rivke' || style === 'khaye'
-          ? 0.015
-          : 0,
-  };
-  g.add(makeFace(faceOpts));
-
-  // —— Cabelo / coberturas ——
-  if (style === 'rivke' || style === 'khaye' || style === 'dina' || style === 'rokhel' || style === 'freyde') {
-    g.add(
-      makeTichel(
-        style === 'dina'
-          ? p.coat
-          : style === 'khaye' || style === 'rokhel' || style === 'freyde'
-            ? p.accent
-            : COLORS.cream,
-        style === 'dina' ? p.accent : p.coat,
-      ),
-    );
-    g.add(box(0.08, 0.12, 0.06, p.hair, -0.2, 1.68, 0.08));
-    g.add(box(0.08, 0.12, 0.06, p.hair, 0.2, 1.68, 0.08));
-    if (style === 'rokhel') {
-      // Cesta no braço
-      g.add(box(0.35, 0.22, 0.28, 0x8a6a40, 0.42, 1.05, 0.15));
-      g.add(box(0.28, 0.12, 0.22, 0xc45c3a, 0.42, 1.2, 0.15));
-    }
-    if (style === 'freyde') {
-      g.add(box(0.3, 0.18, 0.24, 0x8a6a40, -0.4, 1.08, 0.12));
-      g.add(cyl(0.08, 0.09, 0.2, 0xf0e6d0, -0.4, 1.22, 0.12, 8));
-    }
-  } else if (style === 'tsipe' || style === 'sora') {
-    g.add(makeTichel(p.accent, 0xe8d9b8));
-    for (let i = 0; i < 3; i++) {
-      const bead = new THREE.Mesh(
-        new THREE.SphereGeometry(0.06, 8, 8),
-        mat(p.hair),
-      );
-      bead.position.set(0, 1.55 - i * 0.1, -0.28);
-      g.add(bead);
-    }
-  } else if (style === 'yankev') {
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat(p.hair));
-    hair.position.set(0, 1.8, -0.02);
-    hair.scale.set(1, 0.5, 1);
-    g.add(hair);
-    g.add(makePayot(p.hair, 0.28));
-    g.add(makeBeard(0x3a2a1c, 'short'));
-    g.add(cyl(0.14, 0.16, 0.06, 0x2a2a4a, 0, 1.92, 0, 10));
-    g.add(cyl(0.26, 0.22, 0.14, 0x5a4030, 0, 1.98, 0, 12));
-    g.add(box(0.28, 0.04, 0.18, 0x5a4030, 0, 1.92, 0.18));
-  } else if (
-    style === 'mendl' ||
-    style === 'leib' ||
-    style === 'baal' ||
-    style === 'soyker' ||
-    style === 'feldsher' ||
-    style === 'melamed' ||
-    style === 'shnayder' ||
-    style === 'motl'
-  ) {
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat(p.hair));
-    hair.position.set(0, 1.8, -0.02);
-    hair.scale.set(1, 0.5, 1);
-    g.add(hair);
-    g.add(makePayot(p.hair, style === 'leib' || style === 'motl' ? 0.26 : 0.3));
-    if (style === 'baal' || style === 'soyker' || style === 'motl') g.add(makeBeard(0x3a2a1c, 'short'));
-    else if (style === 'feldsher' || style === 'shnayder') g.add(makeBeard(p.hair, 'short'));
-    else g.add(makeBeard(p.hair, style === 'leib' ? 'short' : 'full'));
-    if (style === 'baal' || style === 'feldsher') {
-      g.add(cyl(0.15, 0.17, 0.07, style === 'feldsher' ? 0xe8e0d0 : 0x1a1a28, 0, 1.94, 0, 10));
-    } else if (style === 'soyker') {
-      g.add(cyl(0.24, 0.22, 0.16, 0x5a4030, 0, 1.98, 0, 12));
-      g.add(box(0.26, 0.04, 0.14, 0x5a4030, 0, 1.92, 0.16));
-    } else if (style === 'shnayder') {
-      g.add(cyl(0.22, 0.2, 0.14, 0x4a5a6a, 0, 1.97, 0, 12));
-      g.add(box(0.22, 0.08, 0.12, 0xc9a227, 0.38, 1.15, 0.2)); // tesoura/caixa
-    } else if (style === 'motl') {
-      g.add(cyl(0.22, 0.2, 0.12, 0x3a5a48, 0, 1.96, 0, 12));
-      g.add(box(0.28, 0.2, 0.22, 0x8a6a40, 0.4, 1.0, 0.1));
-    } else {
-      const hat = style === 'leib' ? 0x4a3a2a : style === 'melamed' ? 0x2a3a38 : 0x3a4a38;
-      g.add(cyl(0.26, 0.24, 0.18, hat, 0, 1.98, 0, 12));
-      g.add(box(0.28, 0.04, 0.16, hat, 0, 1.92, 0.18));
-    }
-  } else if (style === 'hazan') {
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat(p.hair));
-    hair.position.set(0, 1.8, -0.04);
-    hair.scale.set(1, 0.45, 0.95);
-    g.add(hair);
-    g.add(makePayot(p.hair, 0.35));
-    g.add(makeBeard(0x3a3a3a, 'full'));
-    g.add(cyl(0.16, 0.18, 0.08, 0x121212, 0, 1.94, 0, 10));
-  } else if (style === 'shloyme' || style === 'rav') {
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat(p.hair));
-    hair.position.set(0, 1.8, -0.04);
-    hair.scale.set(1, 0.45, 0.95);
-    g.add(hair);
-    g.add(makePayot(p.hair, style === 'rav' ? 0.38 : 0.4));
-    g.add(makeBeard(p.hair, 'long'));
-    g.add(cyl(0.28, 0.26, 0.28, 0x121212, 0, 2.05, 0, 14));
-    g.add(cyl(0.4, 0.4, 0.05, 0x121212, 0, 1.9, 0, 16));
-  } else if (style === 'berl') {
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat(p.hair));
-    hair.position.set(0, 1.82, -0.02);
-    hair.scale.set(1, 0.55, 1);
-    g.add(hair);
-    g.add(makePayot(p.hair, 0.2));
-    g.add(cyl(0.15, 0.17, 0.07, p.accent, 0, 1.94, 0, 10));
-  } else {
-    // Jogador — jovem viajante, sem payot
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 10), mat(p.hair));
-    hair.position.set(0, 1.84, -0.02);
-    hair.scale.set(1.05, 0.65, 1.05);
-    g.add(hair);
-    g.add(cyl(0.22, 0.2, 0.14, p.accent, 0, 1.98, 0, 12));
-    g.add(box(0.24, 0.03, 0.14, p.accent, 0, 1.93, 0.18));
-  }
-
-  if (style === 'player') g.scale.setScalar(0.82);
-  if (style === 'sora' || style === 'berl') g.scale.setScalar(0.88);
-
-  return { root: g, legL, legR, armL, armR };
-}
-
-/** Ciclo de caminhada nas pernas e braços. */
-export function applyWalkCycle(
-  rig: PersonRig,
-  moving: boolean,
-  dt: number,
-  phaseRef: { value: number },
-): void {
-  if (moving) {
-    phaseRef.value += dt * 10;
-    const swing = Math.sin(phaseRef.value) * 0.85;
-    const armSwing = Math.sin(phaseRef.value) * 0.65;
-    rig.legL.rotation.x = swing;
-    rig.legR.rotation.x = -swing;
-    // Braços em contrafase das pernas + abertura leve
-    rig.armL.rotation.x = -armSwing;
-    rig.armR.rotation.x = armSwing;
-    rig.armL.rotation.z = 0.18 + Math.sin(phaseRef.value) * 0.06;
-    rig.armR.rotation.z = -0.18 - Math.sin(phaseRef.value) * 0.06;
-    // Leve bobbing
-    rig.root.position.y = Math.abs(Math.sin(phaseRef.value * 2)) * 0.05;
-  } else {
-    // Volta à pose em pé
-    rig.legL.rotation.x *= 0.75;
-    rig.legR.rotation.x *= 0.75;
-    rig.armL.rotation.x *= 0.75;
-    rig.armR.rotation.x *= 0.75;
-    rig.armL.rotation.z += (0.18 - (rig.armL.rotation.z || 0)) * 0.2;
-    rig.armR.rotation.z += (-0.18 - (rig.armR.rotation.z || 0)) * 0.2;
-    rig.root.position.y *= 0.75;
-    if (Math.abs(rig.legL.rotation.x) < 0.02) {
-      rig.legL.rotation.x = 0;
-      rig.legR.rotation.x = 0;
-      rig.armL.rotation.x = 0;
-      rig.armR.rotation.x = 0;
-      rig.armL.rotation.z = 0.18;
-      rig.armR.rotation.z = -0.18;
-      rig.root.position.y = 0;
-    }
-  }
 }
 
 function makeBench(x: number, z: number, rotY = 0): THREE.Group {
@@ -907,7 +212,7 @@ function makeBookcase(x: number, z: number, width = 4.2): THREE.Group {
     0x8b3a2a, 0x2a4a7a, 0x3a6a3a, 0x6a3a1a, 0x5a2a5a, 0x1a1a22, 0x7a5030, 0x1a4a5a,
     0xa05030, 0x3a3a6a,
   ];
-  const spineColors = [0xf5ecd8, 0xe8d9b8, 0xc9a227, 0xd4c4a0, 0xf0e0c0];
+  const spineColors = [0xcbbd9c, 0xbfae8a, 0xc9a227, 0xb5a482, 0xc8b898];
 
   // Fundo fino (não preenche o volume)
   g.add(box(width - side * 2, height - 0.12, 0.05, 0x4a3424, 0, height / 2, depth / 2 - 0.03));
@@ -937,8 +242,10 @@ function makeBookcase(x: number, z: number, width = 4.2): THREE.Group {
         const spine = spineColors[i % spineColors.length]!;
         const by = shelfY + 0.03 + bh / 2;
         // Lombada voltada para a sala (−Z)
-        g.add(box(thick, bh, depth - 0.14, c, bx, by, -0.02));
-        g.add(box(thick * 0.9, bh * 0.85, 0.025, spine, bx, by, -depth / 2 + 0.04));
+        g.add(box(thick, bh, depth - 0.14, c, bx, by, -0.02, 'leather'));
+        // Etiqueta ou filete dourado na lombada
+        const gilt = spine === 0xc9a227;
+        g.add(box(thick * (gilt ? 0.9 : 0.65), gilt ? 0.02 : bh * 0.22, 0.025, spine, bx, by - bh * 0.18, -depth / 2 + 0.04, gilt ? 'metal' : 'paper'));
         if (i % 4 === 0) {
           g.add(box(thick * 0.85, 0.03, 0.025, COLORS.gold, bx, by + bh * 0.12, -depth / 2 + 0.05));
         }
@@ -972,7 +279,7 @@ function makePlazaMenorah(x: number, z: number): THREE.Group {
   // Pedestal de pedra
   g.add(cyl(1.35, 1.45, 0.28, COLORS.stoneDark, 0, 0.14, 0, 18));
   g.add(cyl(1.15, 1.2, 0.35, COLORS.stone, 0, 0.42, 0, 18));
-  g.add(box(1.6, 0.18, 0.7, COLORS.stoneDark, 0, 0.68, 0));
+  g.add(box(1.6, 0.18, 0.7, COLORS.stoneDark, 0, 0.68, 0, 'stone'));
   // Base dourada
   g.add(box(1.5, 0.22, 0.55, COLORS.gold, 0, 0.88, 0));
   g.add(box(1.3, 0.1, 0.45, 0xe8c860, 0, 1.02, 0));
@@ -988,17 +295,11 @@ function makePlazaMenorah(x: number, z: number): THREE.Group {
     g.add(cyl(0.07, 0.07, h, COLORS.gold, ax, 2.85 + h / 2, 0, 8));
     g.add(cyl(0.1, 0.09, 0.12, COLORS.gold, ax, 2.85 + h + 0.05, 0, 8));
     // Chama
-    const flame = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 8, 8),
-      mat(0xffc14a),
-    );
+    const flame = tag(new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), placeholder), 0xffc14a, surfaceOf(0xffc14a));
     flame.position.set(ax, 2.85 + h + 0.22, 0);
     flame.scale.set(0.85, 1.35, 0.85);
     g.add(flame);
-    const tip = new THREE.Mesh(
-      new THREE.SphereGeometry(0.06, 6, 6),
-      mat(0xfff0a0),
-    );
+    const tip = tag(new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), placeholder), 0xfff0a0, surfaceOf(0xfff0a0));
     tip.position.set(ax, 2.85 + h + 0.34, 0);
     g.add(tip);
   }
@@ -1014,9 +315,9 @@ function makeCart(x: number, z: number, rotY = 0): THREE.Group {
   const g = new THREE.Group();
   g.add(box(1.8, 0.7, 1.1, COLORS.wood, 0, 0.7, 0));
   g.add(box(1.9, 0.12, 1.2, COLORS.woodLight, 0, 1.1, 0));
-  g.add(box(1.5, 0.5, 0.9, 0xc9a227, 0, 1.45, 0));
+  g.add(box(1.5, 0.5, 0.9, 0xc9a227, 0, 1.45, 0, 'straw'));
   const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.15, 12);
-  const w1 = new THREE.Mesh(wheelGeo, mat(0x2a1c14));
+  const w1 = tag(new THREE.Mesh(wheelGeo, placeholder), 0x2a1c14, 'wood');
   w1.rotation.z = Math.PI / 2;
   w1.position.set(-0.7, 0.4, 0.65);
   g.add(w1);
@@ -1055,7 +356,7 @@ function makeStarOfDavid(size = 0.9, color: number = COLORS.gold): THREE.Group {
       depth: 0.06,
       bevelEnabled: false,
     });
-    const mesh = new THREE.Mesh(geo, mat(color));
+    const mesh = tag(new THREE.Mesh(geo, placeholder), color, color === COLORS.gold ? 'metal' : 'stone');
     mesh.castShadow = true;
     return mesh;
   };
@@ -1124,17 +425,45 @@ function makeHebrewPlaque(
   ctx.textBaseline = 'middle';
   ctx.fillText(letter, 64, 70);
   const tex = new THREE.CanvasTexture(canvas);
-  const plane = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.55, 0.45),
-    new THREE.MeshToonMaterial({ map: tex, gradientMap: getToonGradient() }),
-  );
+  tex.colorSpace = THREE.SRGBColorSpace;
+  // Mapa de emissão: a letra dourada recebe a luz do lampião
+  const em = document.createElement('canvas');
+  em.width = em.height = 128;
+  const e = em.getContext('2d')!;
+  const wash = e.createRadialGradient(64, 0, 0, 64, 30, 120);
+  wash.addColorStop(0, '#6a5a48'); wash.addColorStop(1, '#1a140e');
+  e.fillStyle = wash; e.fillRect(0, 0, 128, 128);
+  e.fillStyle = '#fff'; e.font = ctx.font; e.textAlign = 'center'; e.textBaseline = 'middle';
+  e.fillText(letter, 64, 70);
+  const emTex = new THREE.CanvasTexture(em);
+  emTex.colorSpace = THREE.SRGBColorSpace;
+  const mat = withNightLighting(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75, emissive: 0xffc070, emissiveMap: emTex, emissiveIntensity: 0 }));
+  mat.userData.nightSign = true;
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.45), mat);
   plane.position.z = 0.05;
   g.add(plane);
   g.position.set(x, y, z);
   return g;
 }
 
+/** Lanterna de parede ou pendurada. */
+function addLantern(parent: THREE.Object3D, x: number, y: number, z: number, s = 0.24, frame = 0x2c3a34): void {
+  parent.add(box(s, s * 1.2, s, 0xffe080, x, y, z, 'lamp'));
+  parent.add(box(s * 1.3, s * 0.25, s * 1.3, frame, x, y + s * 0.7, z, 'metal'));
+  parent.add(box(s * 1.2, s * 0.2, s * 1.2, frame, x, y - s * 0.7, z, 'metal'));
+}
+
 export class ShtetlWorld {
+  /** Relógio único, compartilhado pela rua e por todos os interiores. */
+  readonly dayNight = new DayNightCycle();
+  readonly nightLights = new NightLights();
+  private readonly sky = new SkyDome();
+  private renderer: THREE.WebGLRenderer | null = null;
+  private lightEnv: LightEnv = 'outdoor';
+  private readonly roomLights: { light: THREE.Light; power: number; color: THREE.Color; fill: boolean }[] = [];
+  private readonly backdrop = new THREE.Color();
+  /** Intensidade do bloom pedida pelo momento do dia. */
+  bloom = 0;
   readonly scene = new THREE.Scene();
   readonly colliders: Collider[] = [];
   readonly circles: CircleSolid[] = [];
@@ -1142,6 +471,9 @@ export class ShtetlWorld {
   readonly interactables: Interactable[] = [];
   private photoMesh: THREE.Object3D | null = null;
   private shloyme: WorldNpc | null = null;
+  private readonly pupils: PersonRig[] = [];
+  private talker: { npc: WorldNpc; home: number } | null = null;
+  private readonly returning = new Map<WorldNpc, number>();
 
   private readonly outdoor = new THREE.Group();
   private readonly shulInterior = new THREE.Group();
@@ -1175,6 +507,24 @@ export class ShtetlWorld {
   private libraryFill!: THREE.HemisphereLight;
   private readonly cows: GrazingCow[] = [];
   private grass: DynamicGrass | null = null;
+  private readonly city = new CityScape({
+    isBlocked: (x, z, r) => this.collidesSolid(x, z, r),
+    addBox: (x, z, w, d) => this.addCollider(x, z, w, d),
+    addCircle: (x, z, r) => this.addCircle(x, z, r),
+    onRoute: (x, z, r) => {
+      const npcs = this.shloyme ? [...this.npcs, this.shloyme] : this.npcs;
+      return npcs.some((n) => {
+        const pts = n.patrol?.points ?? [n.position];
+        return pts.some((a, i) => {
+          const b = pts[(i + 1) % pts.length]!;
+          const dx = b.x - a.x, dz = b.z - a.z;
+          const l2 = dx * dx + dz * dz;
+          const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2)) : 0;
+          return Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t)) < r + 0.6;
+        });
+      });
+    },
+  });
   /** Fachada da escola (mundo aberto) — para spawn ao sair. */
   private schoolDoorPos = new THREE.Vector3(-46, 0, -6);
   private libraryDoorPos = new THREE.Vector3(44, 0, -18);
@@ -1198,24 +548,26 @@ export class ShtetlWorld {
   private static readonly SCHOOL_NPCS = new Set<NpcId>(['leyzer']);
 
   constructor() {
-    // Céu cartoon — azul vivo, névoa clara
-    this.scene.background = new THREE.Color(CARTOON.sky);
-    this.scene.fog = new THREE.Fog(CARTOON.fog, 55, 135);
-
-    this.outdoorHemi = new THREE.HemisphereLight(0xfff8e8, 0x8fd46a, 1.35);
+    this.outdoorHemi = new THREE.HemisphereLight(0xdfe8f2, 0x7a6e58, 0.35);
     this.scene.add(this.outdoorHemi);
-    this.outdoorSun = new THREE.DirectionalLight(0xfff5d8, 1.1);
-    this.outdoorSun.position.set(24, 45, 18);
+    this.outdoorSun = new THREE.DirectionalLight(0xfff0dc, 3.0);
+    this.outdoorSun.position.copy(this.dayNight.state.lightDir).multiplyScalar(80);
     this.outdoorSun.castShadow = true;
-    this.outdoorSun.shadow.mapSize.set(1024, 1024);
-    this.outdoorSun.shadow.radius = 3;
-    this.outdoorSun.shadow.camera.near = 1;
-    this.outdoorSun.shadow.camera.far = 140;
-    this.outdoorSun.shadow.camera.left = -70;
-    this.outdoorSun.shadow.camera.right = 70;
-    this.outdoorSun.shadow.camera.top = 70;
-    this.outdoorSun.shadow.camera.bottom = -70;
-    this.scene.add(this.outdoorSun);
+    this.outdoorSun.shadow.mapSize.set(2048, 2048);
+    this.outdoorSun.shadow.radius = 4;
+    this.outdoorSun.shadow.bias = -0.0004;
+    this.outdoorSun.shadow.normalBias = 0.04;
+    this.outdoorSun.shadow.camera.near = 5;
+    this.outdoorSun.shadow.camera.far = 170;
+    // A área de sombra acompanha o jogador, o que dá sombras mais nítidas
+    const ext = 34;
+    this.outdoorSun.shadow.camera.left = -ext;
+    this.outdoorSun.shadow.camera.right = ext;
+    this.outdoorSun.shadow.camera.top = ext;
+    this.outdoorSun.shadow.camera.bottom = -ext;
+    this.scene.add(this.outdoorSun, this.outdoorSun.target);
+    this.outdoor.add(this.sky.mesh);
+    this.scene.add(this.nightLights.shadowLight);
 
     this.scene.add(this.outdoor);
     this.scene.add(this.shulInterior);
@@ -1225,35 +577,45 @@ export class ShtetlWorld {
     this.schoolInterior.visible = false;
     this.libraryInterior.visible = false;
 
-    this.shulLight = new THREE.PointLight(0xffe0b0, 2.2, 32, 1.5);
-    this.shulLight.position.set(0, 4.2, 0);
-    this.shulLight.visible = false;
-    this.scene.add(this.shulLight);
-    this.shulFill = new THREE.HemisphereLight(0xfff0d8, 0x4a3a28, 0.85);
-    this.shulFill.visible = false;
-    this.scene.add(this.shulFill);
-
-    this.schoolLight = new THREE.PointLight(0xfff0d0, 2.0, 28, 1.4);
-    this.schoolLight.position.set(0, 4.0, 0);
-    this.schoolLight.visible = false;
-    this.scene.add(this.schoolLight);
-    this.schoolFill = new THREE.HemisphereLight(0xfff8e8, 0x8a7a58, 1.05);
-    this.schoolFill.visible = false;
-    this.scene.add(this.schoolFill);
-
-    this.libraryLight = new THREE.PointLight(0xffe8c8, 2.4, 40, 1.2);
-    this.libraryLight.position.set(0, 5.2, 0);
-    this.libraryLight.visible = false;
-    this.scene.add(this.libraryLight);
-    this.libraryFill = new THREE.HemisphereLight(0xfff4e0, 0x5a4030, 1.1);
-    this.libraryFill.visible = false;
-    this.scene.add(this.libraryFill);
+    const lamp = (color: number, power: number, range: number, y: number) => {
+      const l = new THREE.PointLight(color, power, range, 1.6);
+      l.position.set(0, y, 0);
+      l.castShadow = true;
+      l.shadow.mapSize.set(1024, 1024);
+      l.shadow.radius = 5;
+      l.shadow.bias = -0.002;
+      l.shadow.normalBias = 0.03;
+      l.shadow.camera.near = 0.3;
+      l.visible = false;
+      this.scene.add(l);
+      this.roomLights.push({ light: l, power, color: new THREE.Color(color), fill: false });
+      return l;
+    };
+    this.shulLight = lamp(0xffdcae, 45, 32, 4.6);
+    this.shulFill = new THREE.HemisphereLight(0xfff0d8, 0x4a3a28, 0.3);
+    this.schoolLight = lamp(0xfff0dc, 48, 34, 4.6);
+    this.schoolFill = new THREE.HemisphereLight(0xfff8e8, 0x8a7a58, 0.3);
+    this.libraryLight = lamp(0xffe2c0, 70, 50, 5.6);
+    this.libraryFill = new THREE.HemisphereLight(0xfff4e0, 0x5a4030, 0.3);
+    for (const l of [this.shulFill, this.schoolFill, this.libraryFill]) {
+      l.visible = false;
+      this.scene.add(l);
+      this.roomLights.push({ light: l, power: l.intensity, color: l.color.clone(), fill: true });
+    }
+    // Luz rebatida dos lustres laterais
+    for (const [lx, lz] of [[-8, 6], [8, 6], [-8, -6], [8, -6]] as const) {
+      const l = new THREE.PointLight(0xffdcae, 30, 26, 1.6);
+      l.position.set(lx, 5.8, lz);
+      this.libraryInterior.add(l);
+      this.roomLights.push({ light: l, power: l.intensity, color: l.color.clone(), fill: false });
+    }
 
     this.buildGround();
     this.buildBuildings();
     this.buildJewishDetails();
     this.buildProps();
     this.buildNpcs();
+    this.scene.add(this.city.build());
 
     // Empacota o shtetl num grupo (cenário separado da sinagoga / escola)
     this.packOutdoor();
@@ -1264,7 +626,66 @@ export class ShtetlWorld {
     this.buildSynagogueInterior();
     this.buildSchoolInterior();
     this.buildLibraryInterior();
+    bakeSurfaces(this.outdoor, this.nightLights.emitters);
+    this.nightLights.emitters.push(...this.city.batch.emitters);
+    this.outdoor.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (mat?.userData?.nightSign) this.nightLights.signs.push({ mat, power: 1.2, pos: o.getWorldPosition(new THREE.Vector3()) });
+    });
+    this.nightLights.build();
+    for (const g of [this.shulInterior, this.schoolInterior, this.libraryInterior]) bakeSurfaces(g);
     this.setSynagogueMode(false);
+    CharacterRig.surroundings = (rig, out) => this.clothSurroundings(rig, out);
+  }
+
+  private envLight: EnvironmentLighting | null = null;
+
+  /** Prepara a iluminação indireta baseada no ambiente. */
+  initLighting(renderer: THREE.WebGLRenderer): void {
+    this.renderer = renderer;
+    this.envLight = new EnvironmentLighting(renderer, this.scene);
+    this.applyOutdoorVisibility();
+  }
+
+  private clothFocus = { x: 0, z: 0 };
+  private readonly horseBody = { kind: 'capsule' as const, a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.36 };
+
+  /** Paredes, objetos e outros personagens que o tecido pode tocar. */
+  private clothSurroundings(rig: CharacterRig, out: Obstacle[]): boolean {
+    const { x, z } = rig.root.position;
+    const f = this.clothFocus;
+    const dist = Math.hypot(x - f.x, z - f.z);
+    rig.clothFar = dist > 12;
+    if (dist > CLOTH_RANGE) return false;
+    if (rig.pose === 'ride') {
+      const a = rig.root.rotation.y, fx = Math.sin(a) * 0.45, fz = Math.cos(a) * 0.45;
+      const y = 0.95 + this.getRideBob();
+      this.horseBody.a.set(x - fx, y, z - fz);
+      this.horseBody.b.set(x + fx, y, z + fz);
+      out.push(this.horseBody);
+      return true;
+    }
+    const R = 0.9;
+    // Os colisores de jogo são um pouco maiores que os objetos visíveis
+    for (const c of this.colliders) {
+      const m = 0.15;
+      if (x < c.minX - R || x > c.maxX + R || z < c.minZ - R || z > c.maxZ + R) continue;
+      if (c.maxX - c.minX < 1 || c.maxZ - c.minZ < 1) continue;
+      const nx = Math.max(c.minX, Math.min(x, c.maxX)), nz = Math.max(c.minZ, Math.min(z, c.maxZ));
+      if (Math.hypot(x - nx, z - nz) < 0.3) continue;
+      out.push({ kind: 'box', minX: c.minX + m, maxX: c.maxX - m, minZ: c.minZ + m, maxZ: c.maxZ - m });
+    }
+    for (const c of this.circles) {
+      const d = Math.hypot(x - c.x, z - c.z);
+      if (d < c.r + R && d > c.r + 0.2) out.push({ kind: 'cyl', x: c.x, z: c.z, r: c.r * 0.8 });
+    }
+    for (const n of this.npcs) {
+      if (n.rig === rig || !n.mesh.visible) continue;
+      if (Math.abs(n.position.x - x) > 1.6 || Math.abs(n.position.z - z) > 1.6 || !this.npcInCurrentScene(n)) continue;
+      out.push({ kind: 'cyl', x: n.position.x, z: n.position.z, r: 0.3, maxY: 1.8 });
+    }
+    if (Math.hypot(x - f.x, z - f.z) > 0.3 && Math.hypot(x - f.x, z - f.z) < 1.6) out.push({ kind: 'cyl', x: f.x, z: f.z, r: 0.3, maxY: 1.8 });
+    return true;
   }
 
   /** Move tudo que não é luz / grupos de cena para o grupo outdoor. */
@@ -1278,7 +699,7 @@ export class ShtetlWorld {
       ) {
         continue;
       }
-      if ((child as THREE.Light).isLight) continue;
+      if ((child as THREE.Light).isLight || child === this.outdoorSun.target) continue;
       this.outdoor.add(child);
     }
   }
@@ -1321,35 +742,15 @@ export class ShtetlWorld {
 
   private buildGround(): void {
     this.grass = new DynamicGrass(this.scene);
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 160),
-      this.grass.groundMat,
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    this.scene.add(ground);
+    this.grass.clearAreas(roadRects());
+    this.scene.add(this.grass.ground(240));
 
-    const pathMat = mat(COLORS.path);
     const addPath = (w: number, d: number, x: number, z: number) => {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), pathMat);
-      p.rotation.x = -Math.PI / 2;
-      p.position.set(x, 0.02, z);
-      p.receiveShadow = true;
-      this.scene.add(p);
+      this.scene.add(cobblePath(w, d, x, 0.02, z));
     };
 
-    // Rua norte–sul principal (não chega ao lago no sul)
-    addPath(8, 64, 0, 2);
-    // Prolongamento norte (fundo do mapa)
-    addPath(7, 22, 0, 36);
-    // Rua leste–oeste central
-    addPath(80, 8, 0, 0);
-    // Prolongamento oeste (até a escola do Leyzer)
-    addPath(22, 7, -50, 0);
-    // Prolongamento leste (em direção ao celeiro / biblioteca)
-    addPath(36, 7, 48, 0);
-    // Rua leste do pasto — contorna o celeiro por fora até a biblioteca
-    addPath(6.5, 40, 56, -18);
+    // As ruas principais são calçadas pelo CityScape; aqui ficam as ruelas de pedestre.
+    addPath(7, 20, 0, 36);
     // Travessa até a praça da biblioteca
     addPath(14, 6.5, 52, -28);
     // Rua transversal no fundo norte
@@ -1358,51 +759,6 @@ export class ShtetlWorld {
     addPath(6, 20, -18, 30);
     addPath(6, 20, 18, 30);
 
-    // Manchas de gramado nos quintais
-    for (const [x, z] of [
-      [-14, -12],
-      [14, -13],
-      [-16, 12],
-      [16, 12],
-      [-14, -22],
-      [-14, 22],
-      [14, 22],
-      [0, 18],
-      [-28, 0],
-      [28, 0],
-      [-10, 40],
-      [10, 40],
-      [-26, 36],
-      [26, 36],
-    ] as [number, number][]) {
-      const patch = new THREE.Mesh(
-        new THREE.CircleGeometry(3.2, 12),
-        mat(COLORS.grassDark),
-      );
-      patch.rotation.x = -Math.PI / 2;
-      patch.position.set(x, 0.015, z);
-      this.scene.add(patch);
-    }
-
-    // Praça de pedra no cruzamento
-    const plaza = new THREE.Mesh(
-      new THREE.CircleGeometry(4.2, 24),
-      mat(COLORS.pathDark),
-    );
-    plaza.rotation.x = -Math.PI / 2;
-    plaza.position.set(0, 0.025, 0);
-    plaza.receiveShadow = true;
-    this.scene.add(plaza);
-
-    // Praça do mercado no cruzamento norte
-    const northPlaza = new THREE.Mesh(
-      new THREE.CircleGeometry(6.5, 22),
-      mat(COLORS.pathDark),
-    );
-    northPlaza.rotation.x = -Math.PI / 2;
-    northPlaza.position.set(0, 0.026, 34);
-    northPlaza.receiveShadow = true;
-    this.scene.add(northPlaza);
   }
 
   private building(
@@ -1412,30 +768,22 @@ export class ShtetlWorld {
     d: number,
     h: number,
     label?: string,
+    style: BuildingStyle = 'landmark',
+    opts: Partial<BuildingOptions> = {},
   ): void {
-    this.scene.add(box(w, h, d, COLORS.wall, x, h / 2, z));
-    this.scene.add(box(w + 0.05, 0.2, d + 0.05, COLORS.wood, x, 0.9, z));
-    // Telhado de madeira / telha escura
-    this.scene.add(box(w + 0.5, 0.35, d + 0.5, COLORS.roof, x, h + 0.15, z));
-    this.scene.add(box(w * 0.35, 0.5, d + 0.2, COLORS.roofDark, x, h + 0.45, z));
-    // Janelas com moldura
-    for (const sx of [-1, 1]) {
-      const wx = x + sx * w * 0.28;
-      const wz = z + d / 2 + 0.02;
-      this.scene.add(box(0.62, 0.62, 0.06, COLORS.wood, wx, h * 0.55, wz));
-      this.scene.add(box(0.48, 0.48, 0.05, 0x7eb6d9, wx, h * 0.55, wz + 0.02));
-    }
-    // Porta + mezuzá
-    const doorZ = z + d / 2 + 0.06;
-    this.scene.add(box(1.05, 1.85, 0.1, COLORS.wood, x, 0.92, doorZ));
-    this.scene.add(makeMezuzah(x + 0.58, 1.55, doorZ + 0.04));
+    const spec = buildProceduralBuilding(this.city.batch, w, h, style, {
+      x, z, depth: d, clearCenter: 1.3, ...opts,
+    });
+    this.city.remember(x, z, spec);
+    const doorZ = z + d / 2 + 0.12;
     this.addCollider(x, z, w + 0.7, d + 0.7);
 
     if (label === 'inn') {
-      this.scene.add(box(0.35, 0.35, 0.08, COLORS.gold, x, 2.25, doorZ + 0.05));
+      this.scene.add(box(0.35, 0.35, 0.08, COLORS.gold, x, 2.4, doorZ + 0.05));
       const star = makeStarOfDavid(0.45, COLORS.gold);
-      star.position.set(x, 2.7, doorZ + 0.08);
+      star.position.set(x, 2.85, doorZ + 0.08);
       this.scene.add(star);
+      this.wallLantern(x - 1.05, 2.2, z + d / 2);
       this.interactables.push({
         id: 'inn',
         name: 'Hospedaria',
@@ -1443,6 +791,11 @@ export class ShtetlWorld {
         radius: 2.2,
       });
     }
+  }
+
+  private wallLantern(x: number, y: number, wallZ: number): void {
+    this.scene.add(box(0.05, 0.05, 0.4, 0x2c3a34, x, y + 0.22, wallZ + 0.2, 'metal'));
+    addLantern(this.scene, x, y, wallZ + 0.38);
   }
 
   /**
@@ -1455,13 +808,10 @@ export class ShtetlWorld {
     const d = 12;
     const h = 4.8;
 
-    this.building(cx, cz, w, d, h);
+    this.building(cx, cz, w, d, h, undefined, 'sanctuary', { clearCenter: 2 });
 
     // Cúpula
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(2.3, 16, 16),
-      mat(0x2f5f9a),
-    );
+    const dome = tag(new THREE.Mesh(new THREE.SphereGeometry(2.3, 32, 20), placeholder), 0x2f5f9a, surfaceOf(0x2f5f9a));
     dome.position.set(cx, h + 0.9, cz);
     dome.castShadow = true;
     this.scene.add(dome);
@@ -1469,8 +819,9 @@ export class ShtetlWorld {
 
     const doorZ = cz + d / 2 + 0.06;
     const bigStar = makeStarOfDavid(1.4, COLORS.gold);
-    bigStar.position.set(cx, 3.6, doorZ + 0.15);
+    bigStar.position.set(cx, 3.6, doorZ + 0.3);
     this.scene.add(bigStar);
+    for (const sx of [-1.6, 1.6]) this.wallLantern(cx + sx, 2.3, cz + d / 2);
 
     this.interactables.push({
       id: 'synagogue',
@@ -1491,9 +842,9 @@ export class ShtetlWorld {
     const t = 0.5;
 
     // Piso + teto (sala fechada) — topo do piso em y=0 para os pés não enterrarem
-    const floor = box(w, 0.12, d, 0xa88858, 0, -0.06, 0);
+    const floor = box(w, 0.12, d, 0xa88858, 0, -0.06, 0, 'planks');
     add(floor);
-    const ceiling = box(w, 0.2, d, 0x5a4a38, 0, h, 0);
+    const ceiling = box(w, 0.2, d, 0x5a4a38, 0, h, 0, 'planks');
     add(ceiling);
 
     // Quatro paredes opacas (DoubleSide evita “buraco cinza” se a câmera encostar)
@@ -1502,7 +853,6 @@ export class ShtetlWorld {
     const wallW = box(t, h, d, 0xe0d4bc, -w / 2 + t / 2, h / 2, 0);
     const wallE = box(t, h, d, 0xe0d4bc, w / 2 - t / 2, h / 2, 0);
     for (const wall of [wallS, wallN, wallW, wallE]) {
-      (wall.material as THREE.Material).side = THREE.DoubleSide;
       add(wall);
     }
     // Casca externa — se a câmera passar um pouco da parede, ainda vê madeira (não o void)
@@ -1534,7 +884,7 @@ export class ShtetlWorld {
     // Aron Kodesh (leste)
     const aronX = w / 2 - t - 0.7;
     add(box(0.85, 3.4, 2.8, COLORS.wood, aronX, 1.8, 0));
-    add(box(0.55, 2.8, 2.2, 0x5a3a22, aronX - 0.2, 1.7, 0));
+    add(box(0.55, 2.8, 2.2, 0x5a3a22, aronX - 0.2, 1.7, 0, 'wood'));
     add(box(0.14, 2.4, 1.9, 0x6a1a2a, aronX - 0.42, 1.6, 0));
     add(box(0.1, 0.18, 1.9, COLORS.gold, aronX - 0.45, 2.75, 0));
     const aronStar = makeStarOfDavid(0.4, COLORS.gold);
@@ -1549,10 +899,7 @@ export class ShtetlWorld {
 
     // Ner tamid
     add(cyl(0.07, 0.07, 0.55, COLORS.gold, aronX - 0.85, 3.6, 0, 6));
-    const flame = new THREE.Mesh(
-      new THREE.SphereGeometry(0.12, 6, 6),
-      mat(0xffc14a),
-    );
+    const flame = tag(new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 6), placeholder), 0xffc14a, surfaceOf(0xffc14a));
     flame.position.set(aronX - 0.85, 4.0, 0);
     add(flame);
 
@@ -1587,8 +934,8 @@ export class ShtetlWorld {
     }
 
     // Porta de saída (parede sul)
-    add(box(2.2, 2.1, 0.12, COLORS.wood, 0, 1.05, -d / 2 + t + 0.05));
-    add(box(0.1, 0.1, 0.1, COLORS.gold, 0.7, 1.05, -d / 2 + t - 0.05));
+    add(box(2.2, 2.1, 0.12, COLORS.wood, 0, 1.05, -d / 2 + t + 0.05, 'planks'));
+    add(box(0.1, 0.1, 0.1, COLORS.gold, 0.7, 1.05, -d / 2 + t + 0.15));
     this.shulInteractables.push({
       id: 'synagogue',
       name: 'Saída',
@@ -1597,18 +944,11 @@ export class ShtetlWorld {
     });
 
     // Hazan sobre a bimá, de frente ao Aron (+X), lendo o siddur no amud
-    const hazan = this.addNpc('hazan', 'Hazan Hersh', 'hazan', 0.12, 0, true, undefined, this.shulInterior);
+    const hazan = this.addNpc('hazan', 'Hazan Hersh', 'hazan', 0.1, 0, true, undefined, this.shulInterior);
     hazan.mesh.position.y = bimahTopY;
     hazan.position.y = bimahTopY;
     hazan.mesh.rotation.y = Math.PI / 2; // olha para o Aron (leste)
     hazan.radius = 0.85;
-    if (hazan.rig) {
-      // Braços sobre o siddur (mesmo tipo de pose do rav com o sefer)
-      hazan.rig.armL.rotation.x = -1.25;
-      hazan.rig.armL.rotation.z = 0.38;
-      hazan.rig.armR.rotation.x = -1.25;
-      hazan.rig.armR.rotation.z = -0.38;
-    }
 
     const rav = this.addNpc('rav', 'Reb Yankl', 'rav', 4.4, 0.8, true, undefined, this.shulInterior);
     // De costas para o Aron (+X), de frente para os bancos (−X)
@@ -1636,11 +976,21 @@ export class ShtetlWorld {
       { id: 'berish', name: 'Berish', x: -1.2, z: -5.2, rotY: Math.PI * 0.15 },
       { id: 'dovid', name: 'Dovid', x: -2.4, z: 4.2, rotY: Math.PI * 0.85 },
     ];
-    for (const c of congregants) {
-      const npc = this.addNpc(c.id, c.name, 'baal', c.x, c.z, true, undefined, this.shulInterior);
+    congregants.forEach((c, i) => {
+      const npc = this.addNpc(c.id, c.name, 'baal', c.x, c.z, true, undefined, this.shulInterior, { variant: i });
       npc.mesh.rotation.y = c.rotY;
       npc.radius = c.radius ?? 0.65;
-    }
+      if (c.radius && npc.rig) {
+        npc.rig.seatHeight = 0.56;
+        npc.rig.localObstacles = [
+          { kind: 'box', minX: c.x - 0.29, maxX: c.x + 0.29, minZ: c.z - 1, maxZ: c.z + 1, minY: 0.45, maxY: 0.56 },
+          { kind: 'box', minX: c.x - 0.4, maxX: c.x - 0.24, minZ: c.z - 1, maxZ: c.z + 1, minY: 0.5, maxY: 1.0 },
+        ];
+        npc.rig.setRoutine(['sitPray', 'sitPray', 'sit']);
+      } else if (c.id === 'berish' || c.id === 'dovid') {
+        npc.rig?.setRoutine(['read', 'pray', 'handsBehind']);
+      }
+    });
 
     this.buildingShul = false;
   }
@@ -1698,6 +1048,13 @@ export class ShtetlWorld {
     this.schoolFill.visible = this.inSchool;
     this.libraryLight.visible = this.inLibrary;
     this.libraryFill.visible = this.inLibrary;
+    const env: LightEnv = this.inShul ? 'shul' : this.inSchool ? 'school' : this.inLibrary ? 'library' : 'outdoor';
+    this.lightEnv = env;
+    this.envLight?.apply(env);
+    if (env !== 'outdoor') this.backdrop.setHex(BACKDROP[env]);
+    pbrEnv.uPbrIndoor.value = indoor ? 1 : 0;
+    const room = { shul: [6.5, 6.5, 6.4], school: [9.6, 8.6, 5.7], library: [15.55, 13.55, 7.87], outdoor: [999, 999, 999] }[env];
+    pbrEnv.uPbrRoom.value.set(room[0]!, room[1]!, room[2]!);
   }
 
   private applyNpcVisibility(): void {
@@ -1713,8 +1070,57 @@ export class ShtetlWorld {
   }
 
   private applyOutdoorSky(): void {
-    this.scene.background = new THREE.Color(CARTOON.sky);
-    this.scene.fog = new THREE.Fog(CARTOON.fog, 55, 135);
+    this.scene.background = new THREE.Color();
+    this.scene.fog = new THREE.Fog(0xffffff, 60, 140);
+  }
+
+  /** Avança o relógio e aplica o estado de iluminação ao cenário atual. */
+  updateDayNight(dt: number, advance: boolean): void {
+    const s = this.dayNight.advance(advance ? dt : 0);
+    const indoor = this.lightEnv !== 'outdoor';
+    const f = this.clothFocus;
+    this.nightLights.update(dt, s.artificial, !indoor, f.x, f.z);
+    const bg = this.scene.background as THREE.Color, fog = this.scene.fog as THREE.Fog;
+
+    if (!indoor) {
+      this.sky.apply(s, dt);
+      const sun = this.outdoorSun;
+      sun.color.copy(s.lightColor);
+      sun.intensity = s.lightIntensity;
+      sun.shadow.intensity = s.shadowStrength;
+      sun.shadow.radius = s.shadowSoftness;
+      sun.shadow.normalBias = 0.04 + (1 - s.lightDir.y) * 0.04;
+      sun.position.copy(sun.target.position).addScaledVector(s.lightDir, 80);
+      this.outdoorHemi.color.copy(s.ambientSky);
+      this.outdoorHemi.groundColor.copy(s.ambientGround);
+      this.outdoorHemi.intensity = s.ambientIntensity;
+      nightEnv.uEnvTint.value.copy(s.envTint);
+      bg.copy(s.horizon); fog.color.copy(s.horizon);
+      this.grass?.setDaylight(s.daylight);
+      if (this.renderer) this.renderer.toneMappingExposure = s.exposure;
+      this.bloom = 0.16 * s.bloom;
+      return;
+    }
+
+    // Nos interiores, a luz natural diminui e as lâmpadas ganham presença
+    const night = 1 - s.daylight;
+    const warm = 1 - Math.abs(s.daylight * 2 - 1);
+    nightEnv.uEnvTint.value.setRGB(1 - night * 0.38 + warm * 0.05, 1 - night * 0.45 - warm * 0.06, 1 - night * 0.52 - warm * 0.18);
+    nightEnv.uSkyLight.value.copy(s.horizon).lerp(s.zenith, 0.3).multiplyScalar(0.35 + s.daylight * 0.65);
+    pbrEnv.uIndoorLamp.value = s.artificial * 0.6;
+    for (const { light, power, color, fill } of this.roomLights) {
+      if (fill) {
+        light.intensity = power * (1 - night * 0.4);
+        light.color.copy(color).lerp(s.ambientSky, 0.35 * night + 0.3 * warm);
+      } else {
+        light.intensity = power * (0.9 + s.artificial * 0.2);
+        light.color.copy(color).lerp(LAMP_WARM, s.artificial * 0.6);
+      }
+    }
+    bg.copy(this.backdrop).multiplyScalar(1 - night * 0.55);
+    fog.color.copy(bg);
+    if (this.renderer) this.renderer.toneMappingExposure = 1 + night * 0.08;
+    this.bloom = 0.08 * s.bloom;
   }
 
   setSynagogueMode(inside: boolean): void {
@@ -1726,12 +1132,13 @@ export class ShtetlWorld {
     this.applyOutdoorVisibility();
 
     if (inside) {
-      this.scene.background = new THREE.Color(CARTOON.shulBg);
-      this.scene.fog = new THREE.Fog(CARTOON.shulBg, 12, 28);
+      this.scene.background = new THREE.Color(BACKDROP.shul);
+      this.scene.fog = new THREE.Fog(BACKDROP.shul, 12, 28);
     } else if (!this.isAnyIndoor()) {
       this.applyOutdoorSky();
     }
 
+    this.updateDayNight(0, false);
     this.applyNpcVisibility();
     this.refreshModeSets();
     this.refreshChapterVisibility();
@@ -1746,12 +1153,13 @@ export class ShtetlWorld {
     this.applyOutdoorVisibility();
 
     if (inside) {
-      this.scene.background = new THREE.Color(CARTOON.schoolBg);
-      this.scene.fog = new THREE.Fog(CARTOON.schoolBg, 14, 32);
+      this.scene.background = new THREE.Color(BACKDROP.school);
+      this.scene.fog = new THREE.Fog(BACKDROP.school, 14, 32);
     } else if (!this.isAnyIndoor()) {
       this.applyOutdoorSky();
     }
 
+    this.updateDayNight(0, false);
     this.applyNpcVisibility();
     this.refreshModeSets();
     this.refreshChapterVisibility();
@@ -1766,12 +1174,13 @@ export class ShtetlWorld {
     this.applyOutdoorVisibility();
 
     if (inside) {
-      this.scene.background = new THREE.Color(CARTOON.libraryBg);
-      this.scene.fog = new THREE.Fog(CARTOON.libraryBg, 18, 42);
+      this.scene.background = new THREE.Color(BACKDROP.library);
+      this.scene.fog = new THREE.Fog(BACKDROP.library, 18, 42);
     } else if (!this.isAnyIndoor()) {
       this.applyOutdoorSky();
     }
 
+    this.updateDayNight(0, false);
     this.applyNpcVisibility();
     this.refreshModeSets();
     this.refreshChapterVisibility();
@@ -1799,22 +1208,14 @@ export class ShtetlWorld {
     return this.libraryDoorPos.clone();
   }
 
-  private tree(x: number, z: number): void {
-    this.scene.add(cyl(0.18, 0.25, 1.3, COLORS.wood, x, 0.65, z, 6));
-    const leaves = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 10, 10),
-      mat(COLORS.leaf),
-    );
-    leaves.position.set(x, 2.1, z);
-    leaves.castShadow = true;
-    this.scene.add(leaves);
-    const leaves2 = new THREE.Mesh(
-      new THREE.SphereGeometry(0.75, 8, 8),
-      mat(COLORS.leafLight),
-    );
-    leaves2.position.set(x + 0.4, 2.3, z - 0.2);
-    this.scene.add(leaves2);
-    this.addCollider(x, z, 1.4, 1.4);
+  /** Casa decorativa com medidas e estilo sorteados. */
+  private randomHouse(x: number, z: number, maxW: number, maxH: number): void {
+    const spec = rollBuilding(this.city.rng, this.city.nearest(x, z), {
+      width: [maxW - 1.6, maxW],
+      height: [3, maxH],
+      depth: [4.6, 5.6],
+    });
+    this.building(x, z, spec.width, spec.depth, spec.height, undefined, spec.style, { ...spec, clearCenter: undefined });
   }
 
   /** Padaria do Yankev — toldo, vitrine de pães, placa. */
@@ -1825,19 +1226,21 @@ export class ShtetlWorld {
     d: number,
     h: number,
   ): void {
-    this.building(x, z, w, d, h);
-    const doorZ = z + d / 2;
+    this.building(x, z, w, d, h, undefined, 'landmark', {
+      wall: 0xffe2b8, roof: 0xb8503a, accent: 0x8a4a2a, noChimney: true, clearCenter: 2.4,
+    });
+    const doorZ = z + d / 2 + 0.08;
 
     // Toldo listrado
     this.scene.add(box(w * 0.85, 0.08, 1.4, 0xc45c3a, x, 2.35, doorZ + 0.85));
-    this.scene.add(box(w * 0.85, 0.06, 1.4, 0xe8d9b8, x, 2.28, doorZ + 0.85));
+    this.scene.add(box(w * 0.85, 0.06, 1.4, 0xe8d9b8, x, 2.28, doorZ + 0.85, 'canvas'));
     // Suportes do toldo
     this.scene.add(box(0.08, 0.9, 0.08, COLORS.wood, x - w * 0.35, 1.85, doorZ + 1.4));
     this.scene.add(box(0.08, 0.9, 0.08, COLORS.wood, x + w * 0.35, 1.85, doorZ + 1.4));
 
     // Placa "BROYT"
     this.scene.add(box(2.2, 0.55, 0.12, COLORS.wood, x, 3.05, doorZ + 0.15));
-    this.scene.add(box(1.9, 0.35, 0.08, 0xf0e6d0, x, 3.05, doorZ + 0.22));
+    this.scene.add(box(1.9, 0.35, 0.08, 0xf0e6d0, x, 3.05, doorZ + 0.22, 'signBlank'));
     // Letras simples (blocos)
     for (const [lx, lw] of [
       [-0.7, 0.18],
@@ -1858,7 +1261,7 @@ export class ShtetlWorld {
         cyl(0.16, 0.14, 0.55, 0xd4a060, x + 1.6 + px, 1.15, doorZ + 1.05, 8),
       );
     }
-    this.scene.add(box(0.35, 0.2, 0.35, 0xc9a227, x + 2.4, 1.12, doorZ + 1.15)); // challah-ish
+    this.scene.add(box(0.35, 0.2, 0.35, 0xc9a227, x + 2.4, 1.12, doorZ + 1.15, 'matte')); // challah-ish
     this.addOrientedBox(x + 1.6, doorZ + 1.1, 2.9, 0.85, 0);
 
     // Sacos de farinha na lateral
@@ -1871,20 +1274,13 @@ export class ShtetlWorld {
     this.scene.add(box(0.7, 0.5, 0.06, 0xffb060, x - 1.8, 1.7, doorZ + 0.12));
 
     // Chaminé
-    this.scene.add(box(0.7, 1.1, 0.7, 0x6a5a4a, x + 2.2, h + 0.9, z - 1.2));
-    this.scene.add(box(0.85, 0.15, 0.85, 0x5a4a3a, x + 2.2, h + 1.5, z - 1.2));
+    this.scene.add(box(0.7, 2.6, 0.7, 0x6a5a4a, x + 2.2, h + 1.3, z - 1.2));
+    this.scene.add(box(0.85, 0.15, 0.85, 0x5a4a3a, x + 2.2, h + 2.65, z - 1.2));
   }
 
   /** Mercado do shtetl — barracas abertas com mercadorias. */
   private buildMarket(x: number, z: number): void {
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(14, 10),
-      mat(COLORS.pathDark),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(x, 0.03, z);
-    floor.receiveShadow = true;
-    this.scene.add(floor);
+    this.scene.add(cobblePath(14, 10, x, 0.03, z, 0xf0dcc8));
 
     const stalls: { sx: number; sz: number; awning: number; kind: 'fruit' | 'books' | 'goods' }[] = [
       { sx: x - 4.2, sz: z + 1.2, awning: 0xc45c3a, kind: 'fruit' },
@@ -1896,25 +1292,29 @@ export class ShtetlWorld {
       const { sx, sz, awning, kind } = stall;
       // Estrutura da tenda
       this.scene.add(box(3.2, 0.12, 2.4, COLORS.wood, sx, 1.15, sz));
-      this.scene.add(box(3.4, 0.08, 2.6, awning, sx, 2.35, sz + 0.2));
+      this.scene.add(box(3.4, 0.08, 2.6, awning, sx, 2.35, sz + 0.2, 'canvas'));
       this.scene.add(box(0.1, 1.2, 0.1, COLORS.wood, sx - 1.4, 1.7, sz + 1.1));
       this.scene.add(box(0.1, 1.2, 0.1, COLORS.wood, sx + 1.4, 1.7, sz + 1.1));
       this.scene.add(box(0.1, 1.2, 0.1, COLORS.wood, sx - 1.4, 1.7, sz - 0.9));
       this.scene.add(box(0.1, 1.2, 0.1, COLORS.wood, sx + 1.4, 1.7, sz - 0.9));
+      // Lanterna pendurada sob o toldo
+      this.scene.add(box(0.03, 0.2, 0.03, 0x2c3a34, sx, 2.22, sz + 1.2, 'metal'));
+      addLantern(this.scene, sx, 2.0, sz + 1.2, 0.18);
       // Caixotes de base
       this.scene.add(box(0.85, 0.4, 0.65, 0x8a6a48, sx - 0.95, 1.42, sz + 0.15));
       this.scene.add(box(0.85, 0.4, 0.65, 0x7a5a38, sx + 0.95, 1.42, sz + 0.15));
       this.scene.add(box(0.7, 0.35, 0.55, 0x6a4a30, sx, 1.4, sz - 0.55));
 
-      if (kind === 'fruit') this.fillFruitStall(sx, sz);
+      if (kind === 'fruit') { forced = 'produce'; this.fillFruitStall(sx, sz); }
       else if (kind === 'books') this.fillBookStall(sx, sz);
       else this.fillGoodsStall(sx, sz);
+      forced = null;
 
       this.addOrientedBox(sx, sz, 3.3, 2.5, 0);
     }
 
     this.scene.add(box(2.4, 0.5, 0.1, COLORS.wood, x, 3.0, z + 3.2));
-    this.scene.add(box(2.1, 0.32, 0.06, 0xf0e6d0, x, 3.0, z + 3.28));
+    this.scene.add(box(2.1, 0.32, 0.06, 0xf0e6d0, x, 3.0, z + 3.28, 'sign'));
   }
 
   /** Frutas e legumes na barraca. */
@@ -1979,15 +1379,15 @@ export class ShtetlWorld {
     let stackY = y;
     for (let i = 0; i < 5; i++) {
       const c = bookColors[i % bookColors.length]!;
-      this.scene.add(box(0.38, 0.06, 0.28, c, sx - 1.0, stackY, sz + 0.1));
+      this.scene.add(box(0.38, 0.06, 0.28, c, sx - 1.0, stackY, sz + 0.1, 'leather'));
       this.scene.add(box(0.04, 0.05, 0.26, 0xe8d9b8, sx - 1.0 - 0.17, stackY, sz + 0.1));
       stackY += 0.07;
     }
     stackY = y;
     for (let i = 0; i < 4; i++) {
       const c = bookColors[(i + 2) % bookColors.length]!;
-      this.scene.add(box(0.32, 0.055, 0.24, c, sx - 0.45, stackY, sz + 0.2));
-      this.scene.add(box(0.03, 0.045, 0.22, 0xf0e6d0, sx - 0.45 - 0.14, stackY, sz + 0.2));
+      this.scene.add(box(0.32, 0.055, 0.24, c, sx - 0.45, stackY, sz + 0.2, 'leather'));
+      this.scene.add(box(0.03, 0.045, 0.22, 0xf0e6d0, sx - 0.45 - 0.14, stackY, sz + 0.2, 'paper'));
       stackY += 0.06;
     }
     // Livros em pé (como em prateleira)
@@ -1995,11 +1395,11 @@ export class ShtetlWorld {
       const c = bookColors[i % bookColors.length]!;
       const bx = sx + 0.55 + i * 0.12;
       const h = 0.28 + (i % 3) * 0.04;
-      this.scene.add(box(0.1, h, 0.22, c, bx, y + h / 2 - 0.02, sz + 0.05));
+      this.scene.add(box(0.1, h, 0.22, c, bx, y + h / 2 - 0.02, sz + 0.05, 'leather'));
       this.scene.add(box(0.02, h * 0.9, 0.2, 0xe8d9b8, bx - 0.04, y + h / 2 - 0.02, sz + 0.05));
     }
     // Sefer maior no centro (capa dourada)
-    this.scene.add(box(0.42, 0.12, 0.32, 0x3a2a18, sx + 0.1, y + 0.08, sz - 0.45));
+    this.scene.add(box(0.42, 0.12, 0.32, 0x3a2a18, sx + 0.1, y + 0.08, sz - 0.45, 'leather'));
     this.scene.add(box(0.36, 0.04, 0.26, 0xc9a227, sx + 0.1, y + 0.16, sz - 0.45));
     this.scene.add(box(0.08, 0.02, 0.08, COLORS.gold, sx + 0.1, y + 0.19, sz - 0.45));
     // Pergaminhos enrolados
@@ -2014,13 +1414,13 @@ export class ShtetlWorld {
   private fillGoodsStall(sx: number, sz: number): void {
     const y = 1.52;
     // Rolos de tecido
-    this.scene.add(cyl(0.12, 0.12, 0.55, 0x6a3a55, sx - 1.05, y + 0.1, sz + 0.1, 10));
+    this.scene.add(cyl(0.12, 0.12, 0.55, 0x6a3a55, sx - 1.05, y + 0.1, sz + 0.1, 10, 'wool'));
     this.scene.add(cyl(0.11, 0.11, 0.5, 0x3a5a6a, sx - 0.75, y + 0.1, sz + 0.2, 10));
-    this.scene.add(cyl(0.1, 0.1, 0.48, 0xc45c3a, sx - 0.9, y + 0.22, sz + 0.05, 10));
+    this.scene.add(cyl(0.1, 0.1, 0.48, 0xc45c3a, sx - 0.9, y + 0.22, sz + 0.05, 10, 'linen'));
     // Velas
     for (let i = 0; i < 5; i++) {
       const cx = sx - 0.15 + i * 0.12;
-      this.scene.add(cyl(0.035, 0.04, 0.22, 0xf0e6d0, cx, y + 0.14, sz + 0.15, 6));
+      this.scene.add(cyl(0.035, 0.04, 0.22, 0xf0e6d0, cx, y + 0.14, sz + 0.15, 6, 'matte'));
       this.scene.add(box(0.015, 0.05, 0.015, 0x3a2a18, cx, y + 0.28, sz + 0.15));
     }
     // Pães
@@ -2031,10 +1431,10 @@ export class ShtetlWorld {
     this.scene.add(box(0.45, 0.12, 0.18, 0xe8c888, sx + 0.9, y + 0.1, sz - 0.5));
     this.scene.add(box(0.4, 0.06, 0.1, 0xd4a860, sx + 0.9, y + 0.18, sz - 0.5));
     // Ovos em cesta
-    this.scene.add(box(0.35, 0.12, 0.28, 0x8a6a40, sx - 0.1, y + 0.04, sz - 0.5));
-    this.scene.add(cyl(0.05, 0.055, 0.07, 0xf5ecd8, sx - 0.18, y + 0.14, sz - 0.52, 6));
-    this.scene.add(cyl(0.05, 0.055, 0.07, 0xf0e6d0, sx - 0.05, y + 0.14, sz - 0.45, 6));
-    this.scene.add(cyl(0.05, 0.055, 0.07, 0xf5ecd8, sx + 0.08, y + 0.14, sz - 0.52, 6));
+    this.scene.add(box(0.35, 0.12, 0.28, 0x8a6a40, sx - 0.1, y + 0.04, sz - 0.5, 'straw'));
+    this.scene.add(cyl(0.05, 0.055, 0.07, 0xf5ecd8, sx - 0.18, y + 0.14, sz - 0.52, 6, 'matte'));
+    this.scene.add(cyl(0.05, 0.055, 0.07, 0xf0e6d0, sx - 0.05, y + 0.14, sz - 0.45, 6, 'matte'));
+    this.scene.add(cyl(0.05, 0.055, 0.07, 0xf5ecd8, sx + 0.08, y + 0.14, sz - 0.52, 6, 'matte'));
     // Garrafa / jarro
     this.scene.add(cyl(0.08, 0.1, 0.22, 0x3a6a5a, sx + 0.35, y + 0.14, sz + 0.2, 8));
     this.scene.add(cyl(0.04, 0.05, 0.08, 0x3a6a5a, sx + 0.35, y + 0.28, sz + 0.2, 6));
@@ -2044,34 +1444,24 @@ export class ShtetlWorld {
   private buildClinic(x: number, z: number): void {
     const w = 9;
     const d = 6.5;
-    const h = 3.4;
-    this.scene.add(box(w, h, d, 0xe8e4dc, x, h / 2, z));
-    this.scene.add(box(w + 0.5, 0.35, d + 0.5, 0x6e2e22, x, h + 0.15, z));
-    this.scene.add(box(w * 0.3, 0.45, d + 0.2, 0x5a2418, x, h + 0.45, z));
-    this.addCollider(x, z, w + 0.7, d + 0.7);
-
-    const doorZ = z + d / 2 + 0.06;
-    this.scene.add(box(1.1, 1.9, 0.1, COLORS.wood, x, 0.95, doorZ));
-    this.scene.add(makeMezuzah(x + 0.62, 1.55, doorZ + 0.04));
-    this.scene.add(box(0.7, 0.18, 0.08, 0xa83c3c, x, 2.55, doorZ + 0.05));
-    this.scene.add(box(0.18, 0.7, 0.08, 0xa83c3c, x, 2.55, doorZ + 0.05));
-    for (const sx of [-2.4, 2.4] as const) {
-      this.scene.add(box(1.1, 1.0, 0.08, COLORS.wood, x + sx, 1.8, doorZ));
-      this.scene.add(box(0.9, 0.8, 0.05, 0xa8d0e8, x + sx, 1.8, doorZ + 0.04));
-    }
+    const h = 4;
+    this.building(x, z, w, d, h, undefined, 'landmark', { wall: 0xf4f6f8, roof: 0x8a3a2e, trim: 0x6a8aa8, accent: 0x4a7aa0 });
+    const doorZ = z + d / 2 + 0.14;
+    this.scene.add(box(0.7, 0.18, 0.08, 0xa83c3c, x, 2.7, doorZ + 0.05));
+    this.scene.add(box(0.18, 0.7, 0.08, 0xa83c3c, x, 2.7, doorZ + 0.05));
     this.scene.add(box(2.0, 0.45, 0.1, COLORS.wood, x, 3.55, doorZ + 0.1));
-    this.scene.add(box(1.7, 0.28, 0.06, 0xf0e6d0, x, 3.55, doorZ + 0.16));
+    this.scene.add(box(1.7, 0.28, 0.06, 0xf0e6d0, x, 3.55, doorZ + 0.16, 'sign'));
   }
 
   /** Cheder — escola do shtetl. */
   private buildCheder(x: number, z: number): void {
     const w = 8;
     const d = 6;
-    const h = 3.1;
-    this.building(x, z, w, d, h);
-    const doorZ = z + d / 2;
+    const h = 3.6;
+    this.building(x, z, w, d, h, undefined, 'landmark', { wall: 0xe4f0d8, roof: 0x3f7a5a, accent: 0x2f5f4a });
+    const doorZ = z + d / 2 + 0.06;
     this.scene.add(box(2.3, 0.5, 0.1, 0x2a4a3a, x, 3.15, doorZ + 0.12));
-    this.scene.add(box(2.0, 0.32, 0.06, 0xe8d9b8, x, 3.15, doorZ + 0.18));
+    this.scene.add(box(2.0, 0.32, 0.06, 0xe8d9b8, x, 3.15, doorZ + 0.18, 'sign'));
     this.scene.add(box(2.0, 0.12, 0.55, COLORS.woodLight, x + 2.2, 0.55, doorZ + 1.3));
     this.scene.add(box(0.12, 0.5, 0.12, COLORS.wood, x + 1.4, 0.28, doorZ + 1.5));
     this.scene.add(box(0.12, 0.5, 0.12, COLORS.wood, x + 3.0, 0.28, doorZ + 1.5));
@@ -2101,11 +1491,11 @@ export class ShtetlWorld {
       }
     }
     // Faixa dourada
-    this.scene.add(box(w + 0.15, 0.16, d + 0.15, COLORS.gold, x, 2.05, z));
+    this.scene.add(box(w + 0.15, 0.16, d + 0.15, COLORS.gold, x, 2.05, z, 'stone'));
     // Telhado verde do kheyder
     this.scene.add(box(w + 1.2, 0.42, d + 1.2, 0x2f5f4a, x, h + 0.7, z));
     this.scene.add(box(w * 0.4, 0.5, d + 0.4, 0x244a3a, x, h + 1.05, z));
-    this.scene.add(box(w * 0.14, 0.18, d + 0.15, COLORS.gold, x, h + 1.32, z));
+    this.scene.add(box(w * 0.14, 0.18, d + 0.15, COLORS.gold, x, h + 1.32, z, 'roof'));
     this.addCollider(x, z, w + 0.9, d + 0.9);
 
     const doorZ = z + d / 2 + 0.08;
@@ -2115,7 +1505,7 @@ export class ShtetlWorld {
 
     // Colunas da entrada
     for (const sx of [-1.5, 1.5] as const) {
-      this.scene.add(cyl(0.2, 0.24, 3.2, 0xf5ecd8, x + sx, 2.2, doorZ + 0.12, 10));
+      this.scene.add(cyl(0.2, 0.24, 3.2, 0xf5ecd8, x + sx, 2.2, doorZ + 0.12, 10, 'stone'));
       this.scene.add(box(0.5, 0.16, 0.5, COLORS.gold, x + sx, 3.85, doorZ + 0.12));
       this.scene.add(box(0.5, 0.16, 0.5, COLORS.stone, x + sx, 0.65, doorZ + 0.12));
     }
@@ -2127,7 +1517,7 @@ export class ShtetlWorld {
     this.scene.add(star);
 
     // Porta dupla ornamentada
-    this.scene.add(box(1.9, 2.55, 0.14, 0x5a3a22, x, 1.75, doorZ));
+    this.scene.add(box(1.9, 2.55, 0.14, 0x5a3a22, x, 1.75, doorZ, 'planks'));
     this.scene.add(box(0.08, 2.35, 0.06, COLORS.gold, x, 1.75, doorZ + 0.08));
     this.scene.add(box(0.14, 0.14, 0.1, COLORS.gold, x + 0.65, 1.75, doorZ + 0.1));
     this.scene.add(box(0.14, 0.14, 0.1, COLORS.gold, x - 0.65, 1.75, doorZ + 0.1));
@@ -2140,31 +1530,23 @@ export class ShtetlWorld {
       this.scene.add(box(0.08, 1.7, 0.06, COLORS.gold, x + sx, 2.45, doorZ + 0.1));
       this.scene.add(box(1.6, 0.08, 0.06, COLORS.gold, x + sx, 2.45, doorZ + 0.1));
       this.scene.add(box(2.0, 0.32, 0.5, COLORS.woodLight, x + sx, 1.25, doorZ + 0.22));
-      this.scene.add(cyl(0.07, 0.08, 0.11, 0xc45c3a, x + sx - 0.35, 1.48, doorZ + 0.22, 6));
+      this.scene.add(cyl(0.07, 0.08, 0.11, 0xc45c3a, x + sx - 0.35, 1.48, doorZ + 0.22, 6, 'foliage'));
       this.scene.add(cyl(0.07, 0.08, 0.11, 0xe08030, x + sx, 1.48, doorZ + 0.22, 6));
       this.scene.add(cyl(0.07, 0.08, 0.11, 0x6a3a8a, x + sx + 0.35, 1.48, doorZ + 0.22, 6));
     }
 
     // Placa Kheyder
     this.scene.add(box(3.6, 0.65, 0.12, 0x2a4a3a, x, 3.4, doorZ + 0.18));
-    this.scene.add(box(3.2, 0.42, 0.08, 0xf0e6d0, x, 3.4, doorZ + 0.24));
+    this.scene.add(box(3.2, 0.42, 0.08, 0xf0e6d0, x, 3.4, doorZ + 0.24, 'sign'));
 
     // Lanternas
     for (const sx of [-2.4, 2.4] as const) {
       this.scene.add(cyl(0.06, 0.06, 1.3, COLORS.wood, x + sx, 1.4, doorZ + 1.4, 6));
-      this.scene.add(box(0.32, 0.36, 0.32, COLORS.gold, x + sx, 2.15, doorZ + 1.4));
-      this.scene.add(box(0.25, 0.25, 0.25, 0xffe080, x + sx, 2.15, doorZ + 1.4));
+      addLantern(this.scene, x + sx, 2.2, doorZ + 1.4, 0.26, COLORS.gold);
     }
 
     // Caminho até a rua horizontal (z≈0)
-    const path = new THREE.Mesh(
-      new THREE.PlaneGeometry(7.5, 14),
-      mat(COLORS.path),
-    );
-    path.rotation.x = -Math.PI / 2;
-    path.position.set(x, 0.021, doorZ + 6.5);
-    path.receiveShadow = true;
-    this.scene.add(path);
+    this.scene.add(cobblePath(7.5, 14, x, 0.021, doorZ + 6.5));
 
     // Spawn/interação no caminho, longe da fachada e das colunas
     this.schoolDoorPos.set(x, 0, doorZ + 3.2);
@@ -2186,13 +1568,13 @@ export class ShtetlWorld {
     const h = 5.8;
     const t = 0.4;
 
-    add(box(w, 0.12, d, 0xc4a878, 0, -0.06, 0));
+    add(box(w, 0.12, d, 0x9a7c58, 0, -0.06, 0, 'planks'));
     // Tapete do corredor
-    add(box(3.2, 0.04, d - 1.2, 0xb88858, 0, 0.01, 0));
+    add(box(3.2, 0.04, d - 1.2, 0x6e4034, 0, 0.01, 0, 'heavyWool'));
     add(box(w, 0.2, d, 0xe8dcc8, 0, h, 0));
 
     add(box(w, h, t, 0xf5ecd8, 0, h / 2, -d / 2 + t / 2));
-    add(box(w, h, t, 0xf0e6d0, 0, h / 2, d / 2 - t / 2));
+    add(box(w, h, t, 0xf0e6d0, 0, h / 2, d / 2 - t / 2, 'plaster'));
     add(box(t, h, d, 0xefe4ce, -w / 2 + t / 2, h / 2, 0));
     add(box(t, h, d, 0xefe4ce, w / 2 - t / 2, h / 2, 0));
     this.addCollider(0, -d / 2 + t / 2, w + 0.3, t + 0.35);
@@ -2204,11 +1586,7 @@ export class ShtetlWorld {
     const boardZ = d / 2 - t - 0.2;
     add(box(7.2, 3.0, 0.14, COLORS.wood, 0, 2.55, boardZ));
     const boardTex = makeBlackboardTexture();
-    const boardMat = new THREE.MeshToonMaterial({
-      map: boardTex,
-      gradientMap: getToonGradient(),
-      color: 0xffffff,
-    });
+    const boardMat = new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.9 });
     const board = new THREE.Mesh(new THREE.BoxGeometry(6.6, 2.6, 0.1), boardMat);
     board.position.set(0, 2.55, boardZ - 0.12);
     add(board);
@@ -2223,8 +1601,8 @@ export class ShtetlWorld {
     add(box(0.12, 0.9, 0.12, COLORS.wood, 1.1, 0.45, teachZ + 0.4));
     add(box(0.12, 0.9, 0.12, COLORS.wood, -1.1, 0.45, teachZ - 0.4));
     add(box(0.12, 0.9, 0.12, COLORS.wood, 1.1, 0.45, teachZ - 0.4));
-    add(box(0.5, 0.06, 0.38, 0x3a2a18, -0.4, 1.05, teachZ));
-    add(box(0.44, 0.04, 0.32, 0xf0e6d0, -0.4, 1.1, teachZ));
+    add(box(0.5, 0.06, 0.38, 0x3a2a18, -0.4, 1.05, teachZ, 'leather'));
+    add(box(0.44, 0.04, 0.32, 0xf0e6d0, -0.4, 1.1, teachZ, 'paper'));
     add(cyl(0.06, 0.07, 0.1, 0x2a2a32, 0.55, 1.08, teachZ + 0.15, 8));
     this.addOrientedBox(0, teachZ, 2.4, 1.0, 0);
 
@@ -2265,8 +1643,8 @@ export class ShtetlWorld {
     }
 
     // Porta de saída (sul)
-    add(box(2.2, 2.3, 0.12, COLORS.wood, 0, 1.15, -d / 2 + t + 0.05));
-    add(box(0.1, 0.1, 0.1, COLORS.gold, 0.7, 1.15, -d / 2 + t - 0.05));
+    add(box(2.2, 2.3, 0.12, COLORS.wood, 0, 1.15, -d / 2 + t + 0.05, 'planks'));
+    add(box(0.1, 0.1, 0.1, COLORS.gold, 0.7, 1.15, -d / 2 + t + 0.15));
     this.schoolInteractables.push({
       id: 'school',
       name: 'Saída',
@@ -2287,11 +1665,7 @@ export class ShtetlWorld {
     );
     leyzer.mesh.rotation.y = Math.PI;
     leyzer.radius = 0.65;
-    if (leyzer.rig) {
-      leyzer.rig.armR.rotation.x = -1.5;
-      leyzer.rig.armR.rotation.z = -0.15;
-      leyzer.rig.armL.rotation.x = -0.35;
-    }
+    leyzer.rig?.setRoutine(['teach', 'teach', 'read']);
 
     // Alunos sentados nas carteiras laterais
     const pupils: { style: PersonStyle; x: number; z: number }[] = [
@@ -2303,13 +1677,17 @@ export class ShtetlWorld {
       { style: 'freyde', x: 5.2, z: -4.25 },
     ];
     for (const p of pupils) {
-      const rig = makePerson(p.style);
-      rig.root.position.set(p.x, 0.42, p.z);
+      const rig = makePerson(p.style, { child: true });
+      rig.root.position.set(p.x, 0, p.z);
       rig.root.rotation.y = 0;
-      rig.legL.rotation.x = -1.15;
-      rig.legR.rotation.x = -1.15;
-      rig.armL.rotation.x = -0.55;
-      rig.armR.rotation.x = -0.55;
+      rig.seatHeight = 0.46;
+      rig.localObstacles = [
+        { kind: 'box', minX: p.x - 0.25, maxX: p.x + 0.25, minZ: p.z - 0.3, maxZ: p.z + 0.15, minY: 0.38, maxY: 0.46 },
+        { kind: 'box', minX: p.x - 0.25, maxX: p.x + 0.25, minZ: p.z - 0.4, maxZ: p.z - 0.23, minY: 0.45, maxY: 0.95 },
+        { kind: 'box', minX: p.x - 0.62, maxX: p.x + 0.62, minZ: p.z + 0.13, maxZ: p.z + 0.77, minY: 0.74, maxY: 0.82 },
+      ];
+      rig.setRoutine(['study', 'study', 'sit', 'raiseHand']);
+      this.pupils.push(rig);
       add(rig.root);
       this.addCircle(p.x, p.z, 0.38);
     }
@@ -2327,13 +1705,13 @@ export class ShtetlWorld {
     let y = 0.78;
     for (let i = 0; i < 5; i++) {
       const c = colors[i % colors.length]!;
-      add(box(0.55, 0.07, 0.4, c, x, y, z));
+      add(box(0.55, 0.07, 0.4, c, x, y, z, 'leather'));
       y += 0.08;
     }
     for (let i = 0; i < 4; i++) {
       const c = colors[(i + 2) % colors.length]!;
       const bh = 0.32 + (i % 2) * 0.06;
-      add(box(0.1, bh, 0.22, c, x - 0.35 + i * 0.18, 0.78 + bh / 2, z + 0.05));
+      add(box(0.1, bh, 0.22, c, x - 0.35 + i * 0.18, 0.78 + bh / 2, z + 0.05, 'leather'));
     }
     this.addOrientedBox(x, z, 1.2, 0.7, 0);
   }
@@ -2380,11 +1758,11 @@ export class ShtetlWorld {
       }
     }
     // Faixa dourada
-    this.scene.add(box(w + 0.2, 0.18, d + 0.2, COLORS.gold, x, 2.2, z));
+    this.scene.add(box(w + 0.2, 0.18, d + 0.2, COLORS.gold, x, 2.2, z, 'stone'));
     // Telhado azul-ardósia com cumeeira dourada
     this.scene.add(box(w + 1.4, 0.45, d + 1.4, 0x2f4f8a, x, h + 0.75, z));
     this.scene.add(box(w * 0.4, 0.55, d + 0.5, 0x243a6a, x, h + 1.15, z));
-    this.scene.add(box(w * 0.15, 0.2, d + 0.2, COLORS.gold, x, h + 1.45, z));
+    this.scene.add(box(w * 0.15, 0.2, d + 0.2, COLORS.gold, x, h + 1.45, z, 'roof'));
     // Mansardas
     for (const sx of [-3.2, 3.2] as const) {
       this.scene.add(box(2.2, 1.1, 1.4, 0x2f4f8a, x + sx, h + 0.55, z + d / 2 - 0.4));
@@ -2400,7 +1778,7 @@ export class ShtetlWorld {
 
     // Colunas da entrada
     for (const sx of [-1.6, 1.6] as const) {
-      this.scene.add(cyl(0.22, 0.26, 3.4, 0xf5ecd8, x + sx, 2.3, doorZ + 0.15, 10));
+      this.scene.add(cyl(0.22, 0.26, 3.4, 0xf5ecd8, x + sx, 2.3, doorZ + 0.15, 10, 'stone'));
       this.scene.add(box(0.55, 0.18, 0.55, COLORS.gold, x + sx, 4.05, doorZ + 0.15));
       this.scene.add(box(0.55, 0.18, 0.55, COLORS.stone, x + sx, 0.7, doorZ + 0.15));
     }
@@ -2412,7 +1790,7 @@ export class ShtetlWorld {
     this.scene.add(star);
 
     // Porta dupla ornamentada
-    this.scene.add(box(2.0, 2.7, 0.14, 0x5a3a22, x, 1.9, doorZ));
+    this.scene.add(box(2.0, 2.7, 0.14, 0x5a3a22, x, 1.9, doorZ, 'planks'));
     this.scene.add(box(0.08, 2.5, 0.06, COLORS.gold, x, 1.9, doorZ + 0.08));
     this.scene.add(box(0.14, 0.14, 0.1, COLORS.gold, x + 0.7, 1.9, doorZ + 0.1));
     this.scene.add(box(0.14, 0.14, 0.1, COLORS.gold, x - 0.7, 1.9, doorZ + 0.1));
@@ -2425,31 +1803,23 @@ export class ShtetlWorld {
       this.scene.add(box(0.08, 1.9, 0.06, COLORS.gold, x + sx, 2.6, doorZ + 0.1));
       this.scene.add(box(1.7, 0.08, 0.06, COLORS.gold, x + sx, 2.6, doorZ + 0.1));
       this.scene.add(box(2.1, 0.35, 0.55, COLORS.woodLight, x + sx, 1.35, doorZ + 0.25));
-      this.scene.add(cyl(0.08, 0.09, 0.12, 0xc45c3a, x + sx - 0.4, 1.6, doorZ + 0.25, 6));
+      this.scene.add(cyl(0.08, 0.09, 0.12, 0xc45c3a, x + sx - 0.4, 1.6, doorZ + 0.25, 6, 'foliage'));
       this.scene.add(cyl(0.08, 0.09, 0.12, 0xe08030, x + sx, 1.6, doorZ + 0.25, 6));
       this.scene.add(cyl(0.08, 0.09, 0.12, 0x6a3a8a, x + sx + 0.4, 1.6, doorZ + 0.25, 6));
     }
 
     // Placa
     this.scene.add(box(3.8, 0.7, 0.12, 0x2a3a5a, x, 3.55, doorZ + 0.18));
-    this.scene.add(box(3.4, 0.45, 0.08, 0xf0e6d0, x, 3.55, doorZ + 0.24));
+    this.scene.add(box(3.4, 0.45, 0.08, 0xf0e6d0, x, 3.55, doorZ + 0.24, 'sign'));
 
     // Lanternas
     for (const sx of [-2.6, 2.6] as const) {
       this.scene.add(cyl(0.06, 0.06, 1.4, COLORS.wood, x + sx, 1.5, doorZ + 1.5, 6));
-      this.scene.add(box(0.35, 0.4, 0.35, COLORS.gold, x + sx, 2.3, doorZ + 1.5));
-      this.scene.add(box(0.28, 0.28, 0.28, 0xffe080, x + sx, 2.3, doorZ + 1.5));
+      addLantern(this.scene, x + sx, 2.38, doorZ + 1.5, 0.28, COLORS.gold);
     }
 
     // Jardim / caminho
-    const path = new THREE.Mesh(
-      new THREE.PlaneGeometry(7, 10),
-      mat(COLORS.path),
-    );
-    path.rotation.x = -Math.PI / 2;
-    path.position.set(x, 0.021, doorZ + 4.5);
-    path.receiveShadow = true;
-    this.scene.add(path);
+    this.scene.add(cobblePath(7, 10, x, 0.021, doorZ + 4.5));
     for (const [ox, oz] of [
       [-4.5, 3],
       [4.5, 3],
@@ -2478,12 +1848,12 @@ export class ShtetlWorld {
     const h = 8;
     const t = 0.45;
 
-    add(box(w, 0.14, d, 0x8a6a48, 0, -0.07, 0));
+    add(box(w, 0.14, d, 0x7a5c40, 0, -0.07, 0, 'planks'));
     // Um único tapete central — espaço livre para andar
-    add(box(10, 0.05, 14, 0x8a3a3a, 0, 0.02, 0));
-    add(box(w, 0.25, d, 0x5a4030, 0, h, 0));
+    add(box(10, 0.05, 14, 0x6a3230, 0, 0.02, 0, 'heavyWool'));
+    add(box(w, 0.25, d, 0x5a4030, 0, h, 0, 'planks'));
 
-    add(box(w, h, t, 0xf0e6d0, 0, h / 2, -d / 2 + t / 2));
+    add(box(w, h, t, 0xf0e6d0, 0, h / 2, -d / 2 + t / 2, 'plaster'));
     add(box(w, h, t, 0xe8dcc8, 0, h / 2, d / 2 - t / 2));
     add(box(t, h, d, 0xefe4ce, -w / 2 + t / 2, h / 2, 0));
     add(box(t, h, d, 0xefe4ce, w / 2 - t / 2, h / 2, 0));
@@ -2526,8 +1896,8 @@ export class ShtetlWorld {
     }
 
     // Porta de saída
-    add(box(2.4, 2.5, 0.14, 0x5a3a22, 0, 1.25, -d / 2 + t + 0.05));
-    add(box(0.12, 0.12, 0.1, COLORS.gold, 0.75, 1.25, -d / 2 + t - 0.05));
+    add(box(2.4, 2.5, 0.14, 0x5a3a22, 0, 1.25, -d / 2 + t + 0.05, 'planks'));
+    add(box(0.12, 0.12, 0.1, COLORS.gold, 0.75, 1.25, -d / 2 + t + 0.15));
     this.libraryInteractables.push({
       id: 'library',
       name: 'Saída',
@@ -2542,13 +1912,9 @@ export class ShtetlWorld {
   private buildWorkshop(x: number, z: number): void {
     const w = 7;
     const d = 5.5;
-    const h = 2.9;
-    this.scene.add(box(w, h, d, 0xd4c4a8, x, h / 2, z));
-    this.scene.add(box(w + 0.45, 0.3, d + 0.45, 0x5a4030, x, h + 0.12, z));
-    this.addCollider(x, z, w + 0.7, d + 0.7);
-    const doorZ = z + d / 2 + 0.05;
-    this.scene.add(box(1.0, 1.75, 0.1, COLORS.wood, x, 0.88, doorZ));
-    this.scene.add(makeMezuzah(x + 0.55, 1.45, doorZ + 0.04));
+    const h = 3.3;
+    this.building(x, z, w, d, h, undefined, 'landmark', { wall: 0xe0ccb0, roof: 0x6a4a38, accent: 0x6a3a55 });
+    const doorZ = z + d / 2 + 0.12;
     this.scene.add(box(1.6, 0.08, 0.9, 0x6a3a55, x + 2.2, 0.85, doorZ + 1.0));
     this.scene.add(cyl(0.22, 0.22, 1.1, 0x3a5a6a, x + 2.2, 1.05, doorZ + 1.0, 8));
     this.addOrientedBox(x + 2.2, doorZ + 1.0, 1.7, 1.0, 0);
@@ -2562,23 +1928,23 @@ export class ShtetlWorld {
     const h = 3.2;
 
     // Celeiro compacto
-    this.scene.add(box(w, h, d, 0x6b4a2e, x, h / 2, z));
+    this.scene.add(box(w, h, d, 0x6b4a2e, x, h / 2, z, 'planks'));
     this.addCollider(x, z, w + 0.7, d + 0.7);
 
-    const roofL = box(w / 2 + 0.3, 0.28, d + 0.5, 0x5a3a22, x - w / 4, h + 0.45, z);
+    const roofL = box(w / 2 + 0.3, 0.28, d + 0.5, 0x5a3a22, x - w / 4, h + 0.45, z, 'roof');
     roofL.rotation.z = 0.38;
     this.scene.add(roofL);
-    const roofR = box(w / 2 + 0.3, 0.28, d + 0.5, 0x5a3a22, x + w / 4, h + 0.45, z);
+    const roofR = box(w / 2 + 0.3, 0.28, d + 0.5, 0x5a3a22, x + w / 4, h + 0.45, z, 'roof');
     roofR.rotation.z = -0.38;
     this.scene.add(roofR);
     this.scene.add(box(0.3, 0.9, d + 0.2, 0x4a2e18, x, h + 0.85, z));
 
     const doorZ = z + d / 2 + 0.05;
-    this.scene.add(box(2.2, 2.2, 0.12, 0x5a3a1e, x, 1.15, doorZ));
+    this.scene.add(box(2.2, 2.2, 0.12, 0x5a3a1e, x, 1.15, doorZ, 'planks'));
     this.scene.add(box(0.1, 2.2, 0.06, COLORS.woodLight, x, 1.15, doorZ + 0.06));
     this.scene.add(box(1.8, 0.1, 0.06, COLORS.woodLight, x, 1.5, doorZ + 0.08));
     this.scene.add(box(1.8, 0.1, 0.06, COLORS.woodLight, x, 0.85, doorZ + 0.08));
-    this.scene.add(box(0.8, 0.6, 0.08, 0xc9a227, x + 1.8, 2.5, doorZ));
+    this.scene.add(box(0.8, 0.6, 0.08, 0xc9a227, x + 1.8, 2.5, doorZ, 'straw'));
 
     // Um único pasto grande ao sul do celeiro
     const pw = 22;
@@ -2613,9 +1979,9 @@ export class ShtetlWorld {
     this.scene.add(box(1.4, 0.5, 0.7, COLORS.wood, pcx + 7, 0.28, pcz - 5));
     this.scene.add(box(1.2, 0.12, 0.5, 0x4a7a9a, pcx + 7, 0.52, pcz - 5));
     this.addCircle(pcx + 7, pcz - 5, 0.85);
-    this.scene.add(box(1.5, 0.45, 1.1, 0xc9a227, pcx + 1, 0.25, pcz + 1));
+    this.scene.add(box(1.5, 0.45, 1.1, 0xc9a227, pcx + 1, 0.25, pcz + 1, 'straw'));
     this.addCircle(pcx + 1, pcz + 1, 0.9);
-    this.scene.add(box(1.3, 0.4, 1.0, 0xc9a227, pcx - 4, 0.22, pcz - 3));
+    this.scene.add(box(1.3, 0.4, 1.0, 0xc9a227, pcx - 4, 0.22, pcz - 3, 'straw'));
     this.addCircle(pcx - 4, pcz - 3, 0.85);
   }
 
@@ -2637,35 +2003,6 @@ export class ShtetlWorld {
     this.scene.add(box(0.07, 0.07, pd, COLORS.wood, cx - pw / 2, 0.65, cz));
     this.scene.add(box(0.07, 0.07, pd, COLORS.wood, cx + pw / 2, 0.65, cz));
 
-    const patch = new THREE.Mesh(
-      new THREE.PlaneGeometry(pw - 0.4, pd - 0.4),
-      mat(COLORS.grassDark),
-    );
-    patch.rotation.x = -Math.PI / 2;
-    patch.position.set(cx, 0.018, cz);
-    this.scene.add(patch);
-
-    // Várias manchas de pasto mais claro
-    const spots: [number, number, number][] = [
-      [-pw * 0.32, -pd * 0.28, 2.4],
-      [pw * 0.28, -pd * 0.22, 2.1],
-      [-pw * 0.18, pd * 0.2, 2.6],
-      [pw * 0.22, pd * 0.28, 2.0],
-      [0, -pd * 0.05, 2.8],
-      [-pw * 0.05, pd * 0.05, 1.9],
-      [pw * 0.35, pd * 0.05, 1.7],
-      [-pw * 0.35, -pd * 0.05, 2.2],
-      [pw * 0.08, -pd * 0.35, 1.8],
-    ];
-    for (const [ox, oz, r] of spots) {
-      const spot = new THREE.Mesh(
-        new THREE.CircleGeometry(r, 12),
-        mat(COLORS.grass),
-      );
-      spot.rotation.x = -Math.PI / 2;
-      spot.position.set(cx + ox, 0.022, cz + oz);
-      this.scene.add(spot);
-    }
   }
 
   private makeHorseMesh(
@@ -2673,10 +2010,9 @@ export class ShtetlWorld {
     opts?: { saddle?: boolean },
   ): { root: THREE.Group; legs: THREE.Object3D[] } {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.35, 0.9, 4, 8),
-      mat(color),
-    );
+    g.userData.dynamic = true;
+    forced = 'fur';
+    const body = tag(new THREE.Mesh(new THREE.CapsuleGeometry(0.35, 0.9, 6, 16), placeholder), color, surfaceOf(color));
     body.rotation.z = Math.PI / 2;
     body.position.set(0, 0.95, 0);
     body.castShadow = true;
@@ -2699,6 +2035,7 @@ export class ShtetlWorld {
       [0.35, -0.2],
     ] as [number, number][]) {
       const leg = new THREE.Group();
+      leg.userData.dynamic = true;
       leg.position.set(lx, 0.75, lz);
       const shaft = cyl(0.07, 0.08, 0.75, color, 0, -0.35, 0, 6);
       leg.add(shaft);
@@ -2708,9 +2045,10 @@ export class ShtetlWorld {
     }
     g.add(box(0.08, 0.5, 0.08, 0x1a1410, -0.7, 1.0, 0));
 
+    forced = null;
     if (opts?.saddle) {
       g.add(box(0.55, 0.14, 0.5, 0x5a3020, 0.05, 1.22, 0));
-      g.add(box(0.5, 0.08, 0.12, 0xc9a227, 0.05, 1.3, 0));
+      g.add(box(0.5, 0.08, 0.12, 0xc9a227, 0.05, 1.3, 0, 'wool'));
       g.add(box(0.08, 0.35, 0.08, 0x3a2418, 0.05, 1.05, 0.32));
       g.add(box(0.08, 0.35, 0.08, 0x3a2418, 0.05, 1.05, -0.32));
       // Rédeas
@@ -2760,6 +2098,10 @@ export class ShtetlWorld {
   /** Fase do galope/passo — para som dos cascos. */
   getRidePhase(): number {
     return this.rideable?.phase ?? 0;
+  }
+
+  getRideBob(): number {
+    return this.rideable?.mesh.position.y ?? 0;
   }
 
   mountHorse(): boolean {
@@ -2818,11 +2160,10 @@ export class ShtetlWorld {
     legs: THREE.Object3D[];
   } {
     const g = new THREE.Group();
+    g.userData.dynamic = true;
+    forced = 'fur';
     // Corpo mais baixo e largo que cavalo
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.38, 0.85, 4, 8),
-      mat(color),
-    );
+    const body = tag(new THREE.Mesh(new THREE.CapsuleGeometry(0.38, 0.85, 6, 16), placeholder), color, surfaceOf(color));
     body.rotation.z = Math.PI / 2;
     body.position.set(0, 0.85, 0);
     body.castShadow = true;
@@ -2855,12 +2196,14 @@ export class ShtetlWorld {
       [-0.35, -0.22],
     ] as [number, number][]) {
       const leg = new THREE.Group();
+      leg.userData.dynamic = true;
       leg.position.set(lx, 0.55, lz);
       leg.add(cyl(0.08, 0.09, 0.55, color, 0, -0.28, 0, 6));
       leg.add(box(0.14, 0.08, 0.16, 0x1a1410, 0, -0.55, 0.02));
       g.add(leg);
       legs.push(leg);
     }
+    forced = null;
     return { root: g, legs };
   }
 
@@ -2869,62 +2212,7 @@ export class ShtetlWorld {
     const cx = -6;
     const cz = -41;
 
-    const addBlob = (
-      ox: number,
-      oz: number,
-      rx: number,
-      rz: number,
-      y: number,
-      color: number,
-      segs = 28,
-    ) => {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(1, segs), mat(color));
-      m.scale.set(rx, rz, 1);
-      m.rotation.x = -Math.PI / 2;
-      m.position.set(cx + ox, y, cz + oz);
-      m.receiveShadow = true;
-      this.scene.add(m);
-    };
-
-    // Margem de terra (várias elipses sobrepostas = formato irregular)
-    addBlob(0, 0, 5.8, 4.2, 0.02, 0x8a7850, 32);
-    addBlob(2.2, -0.8, 3.4, 3.0, 0.021, 0x8a7850, 28);
-    addBlob(-2.4, 1.0, 3.2, 2.8, 0.021, 0x8a7850, 28);
-    addBlob(0.8, 1.8, 2.6, 2.2, 0.021, 0x8a7850, 24);
-    addBlob(-1.2, -1.6, 2.8, 2.4, 0.021, 0x8a7850, 24);
-
-    // Água
-    addBlob(0, 0, 5.0, 3.5, 0.04, 0x3a6a82, 32);
-    addBlob(1.8, -0.6, 2.8, 2.4, 0.041, 0x3a6a82, 28);
-    addBlob(-2.0, 0.8, 2.6, 2.2, 0.041, 0x3a6a82, 28);
-    addBlob(0.6, 1.4, 2.0, 1.7, 0.041, 0x3a6a82, 24);
-    addBlob(-0.9, -1.2, 2.2, 1.8, 0.041, 0x3a6a82, 24);
-
-    // Centro mais fundo + brilho
-    addBlob(0.2, 0.1, 2.4, 1.8, 0.05, 0x2a4a62, 24);
-    addBlob(-0.8, -0.4, 1.4, 1.0, 0.055, 0x6a9aaa, 16);
-
-    // Juncos na margem
-    const reeds: [number, number][] = [
-      [-5.2, 0.5],
-      [-4.0, 2.8],
-      [-1.5, 3.6],
-      [1.8, 3.2],
-      [4.5, 1.5],
-      [5.2, -0.8],
-      [3.5, -2.8],
-      [0.5, -3.5],
-      [-2.8, -3.0],
-      [-5.0, -1.5],
-    ];
-    for (const [ox, oz] of reeds) {
-      this.scene.add(
-        cyl(0.04, 0.03, 0.65, 0x3a6a38, cx + ox, 0.38, cz + oz, 5),
-      );
-      this.scene.add(
-        cyl(0.03, 0.02, 0.5, 0x4a7a40, cx + ox + 0.1, 0.3, cz + oz + 0.06, 5),
-      );
-    }
+    this.scene.add(makeLake(cx, cz));
 
     // Colisão da água (elipses aproximadas)
     this.addCircle(cx, cz, 4.2);
@@ -2970,21 +2258,21 @@ export class ShtetlWorld {
 
   private buildBuildings(): void {
     // Hospedaria (sul)
-    this.building(0, -24, 10, 7.5, 3.6, 'inn');
+    this.building(0, -24, 10, 7.5, 4.2, 'inn');
 
     // Sinagoga — fachada no shtetl; interior é cenário separado
     this.buildSynagogue();
 
     // Padaria (Yankev) e casa leste (Tsipe)
-    this.buildBakery(-20, 8, 8, 6.5, 3.2);
-    this.building(20, 8, 8, 6.5, 3.2);
+    this.buildBakery(-20, 8, 8, 6.5, 3.5);
+    this.building(20, 8, 8, 6.5, 3.9, undefined, 'landmark', { wall: 0xd8eaf6, roof: 0x4a6aa0, accent: 0x3a5a8a });
 
     // Escola do Reb Leyzer — oeste e um pouco atrás da rua (z=0)
     this.buildLeyzerSchool(-46, -14);
 
     // Casa norte + casas extras (espaçadas)
-    this.building(0, 28, 8, 5.5, 3);
-    this.building(22, -30, 7, 6, 2.9); // longe do lago sul
+    this.randomHouse(0, 28, 8, 3.8);
+    this.randomHouse(21, -31, 7, 6.5); // longe do lago sul
     // (sem casas em ±30,22 — ficavam grudadas nos prédios perto de Yankev/Tsipe)
 
     // Fundo norte — serviços do shtetl (espaçados, não só casa)
@@ -2992,9 +2280,9 @@ export class ShtetlWorld {
     this.buildClinic(-22, 38);
     this.buildCheder(22, 38);
     this.buildWorkshop(-34, 28);
-    this.building(34, 28, 6.5, 5.5, 2.8); // casa isolada leste
-    this.building(-10, 42, 6, 5, 2.7); // casa afastada
-    this.building(10, 42, 6, 5, 2.7);
+    this.randomHouse(34, 28, 7, 6);
+    this.randomHouse(-12, 41, 6.5, 5.5);
+    this.randomHouse(12, 41, 6.5, 5.5);
 
     // Celeiro com cavalos — afastado a leste
     this.buildBarn(34, -6);
@@ -3005,45 +2293,6 @@ export class ShtetlWorld {
     // Lago + vacas no fundo sul (longe das ruas)
     this.buildLakeAndCows();
 
-    for (const [x, z] of [
-      // Borda
-      [-34, -34],
-      [34, -34],
-      [-54, 8], // longe da escola (−46,−14)
-      [38, 8],
-      [-40, 40],
-      [40, 40],
-      [20, -40],
-      [-46, 18],
-      [38, 16],
-      [-48, -22],
-      [48, -8], // longe do pasto
-      [46, -48], // ao lado da biblioteca
-      [62, -30], // margem da rua da biblioteca
-      // Gramados (fora das casas novas e do lago)
-      [-14, 20],
-      [14, 20],
-      [-26, -6],
-      [22, 4],
-      [-26, -22],
-      [18, -22],
-      [-14, -12],
-      [14, -14],
-      [-26, 14],
-      [26, 14],
-      [-8, 46],
-      [8, 46],
-      [-22, 26],
-      [22, 26],
-      [10, -32],
-      [-24, -32],
-      [-38, 36],
-      [38, 36],
-      [-16, 46],
-      [16, 46],
-    ] as [number, number][]) {
-      this.tree(x, z);
-    }
 
     // Limite amplo o bastante para chegar à biblioteca (52, −42)
     const bound = 64;
@@ -3065,7 +2314,7 @@ export class ShtetlWorld {
     this.scene.add(starHouse);
 
     const starInnSide = makeStarOfDavid(0.4, 0xe8d9b8);
-    starInnSide.position.set(0, 3.2, -24 + 3.85);
+    starInnSide.position.set(0, 3.5, -24 + 3.9);
     this.scene.add(starInnSide);
 
     // Cerca no gramado oeste da sinagoga
@@ -3114,7 +2363,7 @@ export class ShtetlWorld {
     this.addCircle(5.5, -18, 0.55);
 
     // Foto perto do poço
-    const photo = box(0.55, 0.7, 0.08, COLORS.cream, 12.5, 0.55, -13);
+    const photo = box(0.55, 0.7, 0.08, COLORS.cream, 12.5, 0.55, -13, 'paper');
     const frame = box(0.65, 0.8, 0.05, COLORS.wood, 12.5, 0.55, -13.05);
     photo.visible = false;
     frame.visible = false;
@@ -3133,8 +2382,9 @@ export class ShtetlWorld {
     visible = true,
     patrolPoints?: { x: number; z: number }[],
     parent?: THREE.Object3D,
+    look?: MakePersonOpts,
   ): WorldNpc {
-    const rig = makePerson(style);
+    const rig = makePerson(style, look);
     const mesh = rig.root;
     mesh.position.set(x, 0, z);
     mesh.visible = visible;
@@ -3283,7 +2533,7 @@ export class ShtetlWorld {
       { x: -50, z: -2 },
       { x: -48, z: -6 },
       { x: -42, z: -6 },
-    ]);
+    ], undefined, { child: true });
     this.addNpc('golde', 'Golde', 'sora', -50, -2, true, [
       { x: -50, z: -2 },
       { x: -54, z: 0 },
@@ -3291,7 +2541,7 @@ export class ShtetlWorld {
       { x: -42, z: 0 },
       { x: -44, z: -4 },
       { x: -50, z: -6 },
-    ]);
+    ], undefined, { child: true });
 
     // Reb Leyzer vive dentro da escola (buildSchoolInterior)
   }
@@ -3301,6 +2551,63 @@ export class ShtetlWorld {
   /** Vento / interação da grama — chamar todo frame. */
   updateGrass(dt: number, player?: GrassPlayerState): void {
     this.grass?.update(dt, player);
+    pbrEnv.uPbrTime.value += dt;
+    if (player) {
+      // Passos fixos evitam tremulação das sombras
+      const t = this.outdoorSun.target.position;
+      t.set(Math.round(player.x / 4) * 4, 0, Math.round(player.z / 4) * 4 - 8);
+    }
+    updateWind(dt, this.isAnyIndoor());
+    if (player) { this.clothFocus.x = player.x; this.clothFocus.z = player.z; }
+    if (!this.isAnyIndoor()) this.city.update(dt, player);
+  }
+
+  /** Começa uma conversa: o morador se vira para o jogador. */
+  beginConversation(id: string): PersonRig | null {
+    this.endConversation();
+    const npc = this.npcs.find((n) => n.id === id && n.mesh.visible && this.npcInCurrentScene(n));
+    if (!npc?.rig) return null;
+    this.talker = { npc, home: this.returning.get(npc) ?? npc.mesh.rotation.y };
+    this.returning.delete(npc);
+    return npc.rig;
+  }
+
+  endConversation(): void {
+    if (!this.talker) return;
+    const { npc, home } = this.talker;
+    npc.rig?.relax();
+    if (!npc.patrol) this.returning.set(npc, home);
+    this.talker = null;
+  }
+
+  private animateCharacters(dt: number, playerPos?: { x: number; z: number }): void {
+    if (this.inSchool) for (const p of this.pupils) p.update(dt);
+    for (const npc of this.npcs) {
+      const rig = npc.rig;
+      if (!rig || !npc.mesh.visible || !this.npcInCurrentScene(npc)) continue;
+      const talking = this.talker?.npc === npc;
+      const dx = playerPos ? playerPos.x - npc.position.x : 99;
+      const dz = playerPos ? playerPos.z - npc.position.z : 99;
+      const dist = Math.hypot(dx, dz);
+      const rel = wrapAngle(Math.atan2(dx, dz) - npc.mesh.rotation.y);
+      if (talking) {
+        if (rig.seated) rig.lookYaw = THREE.MathUtils.clamp(rel, -1.3, 1.3);
+        else npc.mesh.rotation.y += rel * Math.min(1, dt * 6);
+      } else {
+        const home = this.returning.get(npc);
+        if (home != null) {
+          const d = wrapAngle(home - npc.mesh.rotation.y);
+          npc.mesh.rotation.y += d * Math.min(1, dt * 3);
+          if (Math.abs(d) < 0.01) this.returning.delete(npc);
+        }
+        // Moradores parados acompanham o jogador com o olhar
+        const busy = rig.pose === 'pray' || rig.pose === 'sitPray' || rig.pose === 'chant' || rig.pose === 'walk';
+        rig.lookYaw = !busy && dist < 4.5 && Math.abs(rel) < 1.8 ? THREE.MathUtils.clamp(rel, -1, 1) : null;
+      }
+      // Quem patrulha ao ar livre é animado pela própria patrulha
+      if (npc.patrol) continue;
+      if (dist < 45) rig.update(dt);
+    }
   }
 
   /** Atualiza patrulha e animação dos moradores ambulantes. */
@@ -3309,6 +2616,7 @@ export class ShtetlWorld {
     paused = false,
     playerPos?: { x: number; z: number },
   ): void {
+    this.animateCharacters(dt, playerPos);
     if (this.isAnyIndoor()) return;
     const playerR = 0.55;
 
@@ -3339,7 +2647,7 @@ export class ShtetlWorld {
         const mz = Math.cos(patrol.heading) * stepLen;
         if (this.tryNpcStepFull(npc, mx, mz, playerPos, playerR)) {
           npc.mesh.rotation.y = patrol.heading;
-          applyWalkCycle(rig, true, dt, patrol.phase);
+          applyWalkCycle(rig, true, dt, patrol.phase, { speed: patrol.speed });
         } else {
           const clear = this.pickClearNpcHeading(npc, patrol.heading, playerPos, playerR);
           if (clear != null) {
@@ -3352,7 +2660,7 @@ export class ShtetlWorld {
               playerPos,
               playerR,
             );
-            applyWalkCycle(rig, true, dt, patrol.phase);
+            applyWalkCycle(rig, true, dt, patrol.phase, { speed: patrol.speed });
           } else {
             patrol.freeLeft = 0;
             patrol.wait = 0.5 + Math.random() * 0.6;
@@ -3382,11 +2690,11 @@ export class ShtetlWorld {
 
       if (this.tryNpcStepFull(npc, mx, mz, playerPos, playerR)) {
         npc.mesh.rotation.y = facing;
-        applyWalkCycle(rig, true, dt, patrol.phase);
+        applyWalkCycle(rig, true, dt, patrol.phase, { speed: patrol.speed });
       } else {
         // Qualquer bloqueio (parede ou pessoa): vira e anda livre — sem deslizar na parede
         this.beginNpcFreeWalk(npc, facing, playerPos, playerR);
-        applyWalkCycle(rig, patrol.freeLeft > 0, dt, patrol.phase);
+        applyWalkCycle(rig, patrol.freeLeft > 0, dt, patrol.phase, { speed: patrol.speed });
       }
     }
 

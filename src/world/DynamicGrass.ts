@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getToonGradient } from './cartoonLook';
+import { worldMaterial } from './pbr';
 
 type ClearRect = { minX: number; maxX: number; minZ: number; maxZ: number };
 type ClearCircle = { x: number; z: number; r: number };
@@ -12,53 +12,6 @@ export type GrassPlayerState = {
   moving: boolean;
   sprinting: boolean;
 };
-
-function makeGroundTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#7ee05a';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let i = 0; i < 1200; i++) {
-    const shade = 180 + Math.floor(Math.random() * 60);
-    ctx.fillStyle = `rgb(${100 + Math.random() * 50},${shade},${70 + Math.random() * 40})`;
-    ctx.globalAlpha = 0.2 + Math.random() * 0.2;
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    ctx.beginPath();
-    ctx.ellipse(x, y, 2 + Math.random() * 8, 1.5 + Math.random() * 5, Math.random(), 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.globalAlpha = 0.35;
-  for (let i = 0; i < 500; i++) {
-    ctx.strokeStyle = `rgb(${80 + Math.random() * 40},${170 + Math.random() * 50},${60})`;
-    ctx.lineWidth = 1;
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(
-      x + (Math.random() - 0.5) * 4,
-      y - 3,
-      x + (Math.random() - 0.5) * 3,
-      y - 6 - Math.random() * 6,
-    );
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(22, 22);
-  tex.anisotropy = 4;
-  return tex;
-}
 
 function makePollenTexture(): THREE.CanvasTexture {
   const s = 32;
@@ -109,7 +62,6 @@ type Pollen = {
  * Grama viva estilo Fortnite: ondas de vento, push elástico do player, pólen ao correr.
  */
 export class DynamicGrass {
-  readonly groundMat: THREE.MeshToonMaterial;
   private time = 0;
 
   private readonly clearRects: ClearRect[];
@@ -124,13 +76,6 @@ export class DynamicGrass {
   private readonly _prevPlayer = new THREE.Vector2(0, 0);
 
   constructor(scene: THREE.Scene) {
-    const groundTex = makeGroundTexture();
-    this.groundMat = new THREE.MeshToonMaterial({
-      map: groundTex,
-      color: 0xf0ffd0,
-      gradientMap: getToonGradient(),
-    });
-
     this.clearRects = [
       { minX: -4.2, maxX: 4.2, minZ: -32, maxZ: 36 },
       { minX: -3.8, maxX: 3.8, minZ: 24, maxZ: 48 },
@@ -165,13 +110,30 @@ export class DynamicGrass {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.85,
+      opacity: 0.4,
       sizeAttenuation: true,
     });
     this.pollenPoints = new THREE.Points(this.pollenGeom, pollenMat);
     this.pollenPoints.frustumCulled = false;
     this.pollenPoints.renderOrder = 3;
     scene.add(this.pollenPoints);
+  }
+
+  /** Chão de grama com variação natural em grande escala. */
+  ground(size: number): THREE.Mesh {
+    const geo = new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, worldMaterial('grass', 0x6f8048, geo));
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  /** O pólen só brilha sob a luz do dia. */
+  setDaylight(k: number): void {
+    (this.pollenPoints.material as THREE.PointsMaterial).opacity = 0.4 * (0.15 + 0.85 * k);
+  }
+
+  clearAreas(rects: ClearRect[]): void {
+    this.clearRects.push(...rects);
   }
 
   private onGrass(x: number, z: number): boolean {

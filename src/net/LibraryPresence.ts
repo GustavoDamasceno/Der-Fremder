@@ -155,6 +155,7 @@ export class LibraryPresence {
     }
     for (const [id, remote] of this.remotes) {
       const level = peerLevels.get(id) ?? 0;
+      remote.rig.speaking = !!remote.target.micOn && level > 0.08;
       applySpeakingVisual(
         remote.micBtn,
         remote.waves,
@@ -232,6 +233,7 @@ export class LibraryPresence {
     const remote = this.remotes.get(userId);
     if (!remote) return;
     this.parent.remove(remote.rig.root);
+    remote.rig.dispose();
     remote.label.element.remove();
     this.remotes.delete(userId);
   }
