@@ -90,6 +90,7 @@ export class UiController {
   private selectedOption = 0;
   private optionCount = 0;
   private padNavUntil = 0;
+  private touchNavUntil = 0;
   /** Trava A/Enter no UI até soltar (evita double-fire). */
   private uiConfirmHeld = false;
   private pendingPractice: PracticeTopic | null = null;
@@ -431,6 +432,19 @@ export class UiController {
         this.onEnter();
       }
     }
+
+    if (this.mode === 'dialogue' && this.phase === 'turn' && this.engine?.isChoiceTurn()) {
+      const now = performance.now();
+      if (now < this.touchNavUntil) return;
+      const move = this.touch.getMove();
+      if (move.z < -0.55) {
+        this.moveOption(-1);
+        this.touchNavUntil = now + 240;
+      } else if (move.z > 0.55) {
+        this.moveOption(1);
+        this.touchNavUntil = now + 240;
+      }
+    }
   }
 
   /** Poll do controle — chamar a cada frame depois de gamepad.update(). */
@@ -692,8 +706,10 @@ export class UiController {
     const prompt = this.$('dlg-prompt');
 
     if (this.engine.isChoiceTurn() && turn.options) {
-      prompt.textContent =
-        turn.prompt ?? '↑↓ / D-pad escolher · Enter / A confirmar';
+      const chooseHint = this.touch?.isEnabled()
+        ? 'Joystick escolher · OK confirmar'
+        : '↑↓ / D-pad escolher · Enter / A confirmar';
+      prompt.textContent = turn.prompt ? `${turn.prompt}\n${chooseHint}` : chooseHint;
       const labels = ['A', 'B', 'C', 'D'];
       this.optionCount = turn.options.length;
       this.selectedOption = 0;
@@ -712,7 +728,8 @@ export class UiController {
     } else {
       this.optionCount = 0;
       const isLast = !turn.next;
-      prompt.textContent = isLast ? '[ Enter / A ] Encerrar' : '[ Enter / A ] Continuar';
+      const advance = this.touch?.isEnabled() ? '[ OK ]' : '[ Enter / A ]';
+      prompt.textContent = isLast ? `${advance} Encerrar` : `${advance} Continuar`;
       if (isLast) this.phase = 'closing';
     }
   }
@@ -742,10 +759,11 @@ export class UiController {
     if (result.learned.length) {
       msg += `\n\nAprendeu: ${result.learned.join(' · ')}`;
     }
+    const advance = this.touch?.isEnabled() ? '[ OK ]' : '[ Enter ]';
     if (result.openPractice) {
-      msg += '\n\n[ Enter ] Abrir o exercício';
+      msg += `\n\n${advance} Abrir o exercício`;
     } else {
-      msg += '\n\n[ Enter ]';
+      msg += `\n\n${advance}`;
     }
 
     this.reactionEl.textContent = msg;

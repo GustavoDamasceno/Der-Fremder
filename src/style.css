@@ -360,6 +360,7 @@ body.hud-compact .info-panel {
   color: #a8c97a;
   font-size: clamp(0.45rem, 1.2vw, 0.55rem);
   margin-bottom: 0.6rem;
+  white-space: pre-line;
 }
 
 .dialogue .options {
@@ -422,6 +423,63 @@ body.hud-compact .info-panel {
 
 .reaction.hidden {
   display: none;
+}
+
+/* No celular o diálogo fica no centro e deixa o joystick e os botões livres */
+body.touch-mode .dialogue {
+  left: max(9.6rem, calc(env(safe-area-inset-left) + 9.2rem));
+  right: max(6.2rem, calc(env(safe-area-inset-right) + 5.8rem));
+  bottom: max(0.45rem, env(safe-area-inset-bottom));
+  transform: none;
+  width: auto;
+  max-height: calc(100dvh - 2.6rem);
+  overflow-y: auto;
+  padding: 0.55rem 0.7rem 0.6rem;
+  border-width: 2px;
+}
+
+body.touch-mode .dialogue .speaker {
+  font-size: 0.58rem;
+  margin-bottom: 0.3rem;
+}
+
+body.touch-mode .dialogue .body,
+body.touch-mode .dialogue .prompt-line {
+  font-size: 0.5rem;
+  line-height: 1.45;
+  margin-bottom: 0.35rem;
+}
+
+body.touch-mode .dialogue .prompt-line {
+  white-space: pre-line;
+}
+
+body.touch-mode .dialogue .options {
+  gap: 0.12rem;
+}
+
+body.touch-mode .dialogue .options button {
+  font-size: 0.5rem;
+  padding: 0.22rem 0;
+  min-height: 1.35rem;
+}
+
+body.touch-mode .dialogue .status {
+  top: -1.45rem;
+  font-size: 0.42rem;
+}
+
+body.touch-mode .reaction {
+  left: max(9.6rem, calc(env(safe-area-inset-left) + 9.2rem));
+  right: max(6.2rem, calc(env(safe-area-inset-right) + 5.8rem));
+  top: 46%;
+  transform: translateY(-50%);
+  width: auto;
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
+  padding: 0.7rem 0.8rem;
+  font-size: 0.5rem;
+  line-height: 1.45;
 }
 
 .glossary {

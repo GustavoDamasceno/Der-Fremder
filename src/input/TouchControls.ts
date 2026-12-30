@@ -193,7 +193,11 @@ export class TouchControls {
     const onStart = (e: PointerEvent) => {
       if (!this.enabled || this.stickId != null) return;
       e.preventDefault();
-      pad.setPointerCapture(e.pointerId);
+      try {
+        pad.setPointerCapture(e.pointerId);
+      } catch {
+        /* alguns eventos sintéticos não têm ponteiro ativo */
+      }
       this.stickId = e.pointerId;
       const rect = pad.getBoundingClientRect();
       this.stickOrigin = {

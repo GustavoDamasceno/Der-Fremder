@@ -55,7 +55,7 @@ O projeto não usa variáveis de ambiente nem servidor próprio. O `dist/` é es
 | C | Y | Trocar a câmera |
 | M | — | Ligar ou desligar o som |
 | Enter | A / Menu | Avançar diálogos e telas |
-| Setas | D-pad / stick | Destacar uma opção de diálogo |
+| Setas | D-pad / stick, ou o joystick na tela | Destacar uma opção de diálogo |
 | A–D ou 1–4 | A / B / X / Y | Escolher uma resposta no diálogo |
 | ← → / A D, 1–4, Enter | D-pad / stick e A (só na escola) | Jogar os minigames |
 | Esc | B | Fechar o glossário ou sair de um minigame |
@@ -75,8 +75,8 @@ Nas câmeras externas o movimento é relativo à câmera. Na primeira pessoa, **
 
 Toque em **Jogar no celular** na tela inicial. O jogo entra em tela cheia e tenta travar a tela deitada. Se o navegador não permitir a trava e o celular estiver em pé, uma tela pede para virar o aparelho antes de continuar.
 
-- **Joystick** à esquerda para andar.
-- **E** para interagir, **OK** para confirmar e **☰** para o glossário.
+- **Joystick** à esquerda para andar. No diálogo, ele destaca a resposta.
+- **E** para interagir, **OK** para confirmar a resposta e **☰** para o glossário.
 - **Botão de status** no canto superior esquerdo. Ele abre um painel com desconfiança, saber, controles, som e câmera. Toque fora do painel para fechá-lo.
 - **Botão !** no canto superior direito. Ele mostra o objetivo e as dicas do momento, sem ocupar o meio da tela. Toque de novo, ou fora do painel, para fechá-lo.
 
