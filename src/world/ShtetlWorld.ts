@@ -6,7 +6,7 @@ import { DynamicGrass, type GrassPlayerState } from './DynamicGrass';
 import { bakeSurfaces, pbrEnv, placeholder, tag, type Surface } from './pbr';
 import { EnvironmentLighting, SkyDome, type LightEnv } from './lighting';
 import { DayNightCycle } from './dayNight';
-import { NightLights, nightEnv, withNightLighting } from './nightLights';
+import { NightLights, nightEnv, withNightLighting, type Emitter } from './nightLights';
 import { CityScape, roadRects } from './cityScape';
 import { cobblePath } from './cobblestone';
 import type { PersonStyle } from './characters/cast';
@@ -30,6 +30,7 @@ export function applyWalkCycle(
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 import { buildProceduralBuilding, rollBuilding, type BuildingOptions, type BuildingStyle } from './proceduralBuildings';
+import { buildOutskirts, roadClearRects, type HamletWalker, type PastureSpot } from './outskirts';
 
 export interface Collider {
   minX: number;
@@ -96,6 +97,14 @@ type PaddockHorse = {
   wait: number;
   speed: number;
   circle: CircleSolid;
+  range?: { minX: number; maxX: number; minZ: number; maxZ: number };
+};
+
+type HamletPerson = HamletWalker & {
+  rig: PersonRig;
+  index: number;
+  wait: number;
+  phase: { value: number };
 };
 
 /** Cavalo que o jogador pode montar. */
@@ -521,6 +530,8 @@ export class ShtetlWorld {
   private readonly cows: GrazingCow[] = [];
   private readonly paddock: PaddockHorse[] = [];
   private paddockBox = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  private readonly hamletFolk: HamletPerson[] = [];
+  private outskirtsEmitters: Emitter[] = [];
   private grass: DynamicGrass | null = null;
   private readonly city = new CityScape({
     isBlocked: (x, z, r) => this.collidesSolid(x, z, r),
@@ -631,6 +642,7 @@ export class ShtetlWorld {
     this.buildProps();
     this.buildNpcs();
     this.scene.add(this.city.build());
+    this.buildOutskirtsRegion();
 
     // Empacota o shtetl num grupo (cenário separado da sinagoga / escola)
     this.packOutdoor();
@@ -643,6 +655,7 @@ export class ShtetlWorld {
     this.buildLibraryInterior();
     bakeSurfaces(this.outdoor, this.nightLights.emitters);
     this.nightLights.emitters.push(...this.city.batch.emitters);
+    this.nightLights.emitters.push(...this.outskirtsEmitters);
     this.outdoor.traverse((o) => {
       const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
       if (mat?.userData?.nightSign) this.nightLights.signs.push({ mat, power: 1.2, pos: o.getWorldPosition(new THREE.Vector3()) });
@@ -756,10 +769,96 @@ export class ShtetlWorld {
     this.addCollider(x, z, aw + 0.15, ad + 0.15);
   }
 
+  /** Estrada de terra, campos e a segunda vila, ao norte da avenida. */
+  private buildOutskirtsRegion(): void {
+    const built = buildOutskirts({
+      addBox: (x, z, w, d) => this.addCollider(x, z, w, d),
+      addCircle: (x, z, r) => this.addCircle(x, z, r),
+      isBlocked: (x, z, r) => this.collidesSolid(x, z, r),
+    });
+    this.scene.add(built.group);
+    this.outskirtsEmitters = built.emitters;
+    for (const spot of built.animals) this.addPastureAnimal(spot);
+    for (const walker of built.walkers) {
+      const rig = makePerson(walker.style);
+      rig.root.position.set(walker.x, 0, walker.z);
+      this.scene.add(rig.root);
+      this.hamletFolk.push({ ...walker, rig, index: 1, wait: 0.6, phase: { value: 0 } });
+    }
+  }
+
+  private addPastureAnimal(spot: PastureSpot): void {
+    const rig = this.makeQuad(spot.kind, spot.color);
+    rig.root.position.set(spot.x, 0, spot.z);
+    rig.root.rotation.y = spot.rot;
+    this.scene.add(rig.root);
+    if (spot.kind === 'cow') {
+      this.cows.push({
+        mesh: rig.root,
+        rig,
+        points: spot.points,
+        index: 1,
+        wait: 1.1,
+        speed: 0.78,
+        radius: 0.75,
+        lie: 0,
+        lieT: 10,
+      });
+      return;
+    }
+    const circle = this.addCircle(spot.x, spot.z, 0.85);
+    this.paddock.push({
+      mesh: rig.root,
+      rig,
+      home: new THREE.Vector3(spot.x, 0, spot.z),
+      target: new THREE.Vector3(spot.x, 0, spot.z),
+      wait: 0.8,
+      speed: 0.7,
+      circle,
+      range: spot.range,
+    });
+  }
+
+  private updateHamlet(dt: number, paused: boolean): void {
+    for (const person of this.hamletFolk) {
+      if (paused) {
+        applyWalkCycle(person.rig, false, dt, person.phase);
+        continue;
+      }
+      if (person.wait > 0) {
+        person.wait -= dt;
+        applyWalkCycle(person.rig, false, dt, person.phase);
+        continue;
+      }
+      const target = person.points[person.index]!;
+      const dx = target.x - person.rig.root.position.x;
+      const dz = target.z - person.rig.root.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.35) {
+        person.index = (person.index + 1) % person.points.length;
+        person.wait = 1.4;
+        applyWalkCycle(person.rig, false, dt, person.phase);
+        continue;
+      }
+      const step = Math.min(dist, 1.35 * dt);
+      const nx = person.rig.root.position.x + (dx / dist) * step;
+      const nz = person.rig.root.position.z + (dz / dist) * step;
+      if (!this.collidesSolid(nx, nz, 0.4)) {
+        person.rig.root.position.x = nx;
+        person.rig.root.position.z = nz;
+        person.rig.root.rotation.y = Math.atan2(dx, dz);
+      } else {
+        person.wait = 0.8;
+      }
+      applyWalkCycle(person.rig, person.wait <= 0, dt, person.phase, { speed: 1.35 });
+    }
+  }
+
   private buildGround(): void {
     this.grass = new DynamicGrass(this.scene);
     this.grass.clearAreas(roadRects());
-    this.scene.add(this.grass.ground(240));
+    this.grass.clearAreas(roadClearRects());
+    this.scene.add(this.grass.ground(480));
 
     const addPath = (w: number, d: number, x: number, z: number) => {
       this.scene.add(cobblePath(w, d, x, 0.02, z));
@@ -1087,7 +1186,7 @@ export class ShtetlWorld {
 
   private applyOutdoorSky(): void {
     this.scene.background = new THREE.Color();
-    this.scene.fog = new THREE.Fog(0xffffff, 60, 140);
+    this.scene.fog = new THREE.Fog(0xffffff, 68, 205);
   }
 
   /** Avança o relógio e aplica o estado de iluminação ao cenário atual. */
@@ -2238,12 +2337,13 @@ export class ShtetlWorld {
     this.buildLakeAndCows();
 
 
-    // Limite amplo o bastante para chegar à biblioteca (52, −42)
+    // A vila original continua fechada a leste, oeste e sul.
+    // O norte se abre para a estrada de terra e a segunda vila.
     const bound = 64;
     this.addCollider(0, -bound - 1, 140, 2);
-    this.addCollider(0, bound + 1, 140, 2);
-    this.addCollider(-bound - 1, 0, 2, 140);
-    this.addCollider(bound + 1, 0, 2, 140);
+    this.addCollider(-bound - 1, 66, 2, 272);
+    this.addCollider(bound + 1, 66, 2, 272);
+    this.addCollider(0, 201, 140, 2);
   }
 
   /** Símbolos e detalhes judaicos — sempre no gramado, fora das paredes. */
@@ -2562,6 +2662,7 @@ export class ShtetlWorld {
   ): void {
     this.animateCharacters(dt, playerPos);
     if (this.isAnyIndoor()) return;
+    this.updateHamlet(dt, paused);
     const playerR = 0.55;
 
     for (const npc of this.npcs) {
@@ -2892,10 +2993,11 @@ export class ShtetlWorld {
           const dist = Math.hypot(dx, dz);
           if (dist < 0.45) {
             h.wait = 1.2 + Math.random() * 2.8;
+            const range = h.range ?? b;
             h.target.set(
-              THREE.MathUtils.clamp(h.home.x + (Math.random() - 0.5) * 6, b.minX, b.maxX),
+              THREE.MathUtils.clamp(h.home.x + (Math.random() - 0.5) * 6, range.minX, range.maxX),
               0,
-              THREE.MathUtils.clamp(h.home.z + (Math.random() - 0.5) * 5, b.minZ, b.maxZ),
+              THREE.MathUtils.clamp(h.home.z + (Math.random() - 0.5) * 5, range.minZ, range.maxZ),
             );
           } else {
             speed = dist > 5.2 ? 1.9 : dist > 3.2 ? 1.12 : h.speed;
