@@ -12,6 +12,8 @@ import { cobblePath } from './cobblestone';
 import type { PersonStyle } from './characters/cast';
 import { CLOTH_RANGE, makePerson, CharacterRig, type MakePersonOpts } from './characters/CharacterRig';
 import { updateWind, type Obstacle } from './characters/cloth';
+import { QuadRig, SPECS, type Gait } from './animals/quadruped';
+import { quadGeometry, quadMaterial } from './animals/quadMesh';
 
 export type PersonRig = CharacterRig;
 
@@ -76,19 +78,30 @@ export interface Interactable {
 
 type GrazingCow = {
   mesh: THREE.Group;
-  legs: THREE.Object3D[];
+  rig: QuadRig;
   points: { x: number; z: number }[];
   index: number;
   wait: number;
   speed: number;
-  phase: number;
   radius: number;
+  lie: number;
+  lieT: number;
+};
+
+type PaddockHorse = {
+  mesh: THREE.Group;
+  rig: QuadRig;
+  home: THREE.Vector3;
+  target: THREE.Vector3;
+  wait: number;
+  speed: number;
+  circle: CircleSolid;
 };
 
 /** Cavalo que o jogador pode montar. */
 export type RideableHorse = {
   mesh: THREE.Group;
-  legs: THREE.Object3D[];
+  rig: QuadRig;
   mounted: boolean;
   phase: number;
   radius: number;
@@ -506,6 +519,8 @@ export class ShtetlWorld {
   private libraryLight!: THREE.PointLight;
   private libraryFill!: THREE.HemisphereLight;
   private readonly cows: GrazingCow[] = [];
+  private readonly paddock: PaddockHorse[] = [];
+  private paddockBox = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   private grass: DynamicGrass | null = null;
   private readonly city = new CityScape({
     isBlocked: (x, z, r) => this.collidesSolid(x, z, r),
@@ -717,12 +732,13 @@ export class ShtetlWorld {
     else this.colliders.push(c);
   }
 
-  private addCircle(x: number, z: number, r: number): void {
+  private addCircle(x: number, z: number, r: number): CircleSolid {
     const c = { x, z, r };
     if (this.buildingShul) this.shulCircles.push(c);
     else if (this.buildingSchool) this.schoolCircles.push(c);
     else if (this.buildingLibrary) this.libraryCircles.push(c);
     else this.circles.push(c);
+    return c;
   }
 
   /** Caixa alinhada ao mundo, expandida se o objeto estiver rotacionado. */
@@ -1952,6 +1968,7 @@ export class ShtetlWorld {
     const pcx = x + 2;
     const pcz = z - d / 2 - pd / 2 - 1.2;
     this.addPaddock(pcx, pcz, pw, pd);
+    this.paddockBox = { minX: pcx - pw / 2 + 1.4, maxX: pcx + pw / 2 - 1.4, minZ: pcz - pd / 2 + 1.4, maxZ: pcz + pd / 2 - 1.4 };
 
     const horses: [number, number, number, number][] = [
       [pcx - 7, pcz - 4, 0.4, 0x5a4030],
@@ -2005,87 +2022,69 @@ export class ShtetlWorld {
 
   }
 
-  private makeHorseMesh(
-    color: number,
-    opts?: { saddle?: boolean },
-  ): { root: THREE.Group; legs: THREE.Object3D[] } {
-    const g = new THREE.Group();
-    g.userData.dynamic = true;
-    forced = 'fur';
-    const body = tag(new THREE.Mesh(new THREE.CapsuleGeometry(0.35, 0.9, 6, 16), placeholder), color, surfaceOf(color));
-    body.rotation.z = Math.PI / 2;
-    body.position.set(0, 0.95, 0);
-    body.castShadow = true;
-    g.add(body);
-    const neck = box(0.28, 0.55, 0.28, color, 0.55, 1.25, 0);
-    neck.rotation.z = -0.5;
-    g.add(neck);
-    g.add(box(0.45, 0.28, 0.25, color, 0.95, 1.45, 0));
-    g.add(box(0.12, 0.1, 0.08, 0x1a1410, 1.15, 1.5, 0.08));
-    g.add(box(0.12, 0.1, 0.08, 0x1a1410, 1.15, 1.5, -0.08));
-    g.add(box(0.12, 0.4, 0.08, 0x1a1410, 0.5, 1.45, 0));
-    g.add(box(0.08, 0.18, 0.06, color, 0.85, 1.65, 0.1));
-    g.add(box(0.08, 0.18, 0.06, color, 0.85, 1.65, -0.1));
+  private makeQuad(species: 'cow' | 'horse', color: number): QuadRig {
+    return new QuadRig(SPECS[species], quadGeometry(species, color), quadMaterial());
+  }
 
-    const legs: THREE.Object3D[] = [];
-    for (const [lx, lz] of [
-      [-0.35, 0.2],
-      [-0.35, -0.2],
-      [0.35, 0.2],
-      [0.35, -0.2],
-    ] as [number, number][]) {
-      const leg = new THREE.Group();
-      leg.userData.dynamic = true;
-      leg.position.set(lx, 0.75, lz);
-      const shaft = cyl(0.07, 0.08, 0.75, color, 0, -0.35, 0, 6);
-      leg.add(shaft);
-      leg.add(box(0.12, 0.08, 0.18, 0x1a1410, 0, -0.7, 0));
-      g.add(leg);
-      legs.push(leg);
-    }
-    g.add(box(0.08, 0.5, 0.08, 0x1a1410, -0.7, 1.0, 0));
-
-    forced = null;
-    if (opts?.saddle) {
-      g.add(box(0.55, 0.14, 0.5, 0x5a3020, 0.05, 1.22, 0));
-      g.add(box(0.5, 0.08, 0.12, 0xc9a227, 0.05, 1.3, 0, 'wool'));
-      g.add(box(0.08, 0.35, 0.08, 0x3a2418, 0.05, 1.05, 0.32));
-      g.add(box(0.08, 0.35, 0.08, 0x3a2418, 0.05, 1.05, -0.32));
-      // Rédeas
-      g.add(box(0.04, 0.04, 0.55, 0x2a1a10, 0.55, 1.35, 0));
-    }
-    return { root: g, legs };
+  /** Sela, manta e rédeas presas ao dorso, como no cavalo montável original. */
+  private addSaddle(rig: QuadRig): void {
+    const chest = rig.bones.chest;
+    const base = SPECS.horse.layout.chest.p;
+    const put = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, surface: 'leather' | 'wool' = 'leather') => {
+      const m = tag(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), placeholder), color, surface);
+      m.position.set(x - base[0], y - base[1], z - base[2]);
+      m.castShadow = true;
+      chest.add(m);
+    };
+    put(0.55, 0.14, 0.5, 0x5a3020, 0.05, 1.22, 0);
+    put(0.5, 0.08, 0.12, 0xc9a227, 0.05, 1.3, 0, 'wool');
+    put(0.08, 0.35, 0.08, 0x3a2418, 0.05, 1.05, 0.32);
+    put(0.08, 0.35, 0.08, 0x3a2418, 0.05, 1.05, -0.32);
+    put(0.04, 0.04, 0.55, 0x2a1a10, 0.55, 1.35, 0);
+    // As peças da sela ainda precisam do material final
+    chest.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && mesh.userData.pbr) {
+        const t = mesh.userData.pbr as { color: number; surface: 'leather' | 'wool' };
+        mesh.material = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.8 });
+        delete mesh.userData.pbr;
+      }
+    });
   }
 
   private addHorse(x: number, z: number, rotY: number, color: number): void {
-    const { root } = this.makeHorseMesh(color);
-    root.position.set(x, 0, z);
-    root.rotation.y = rotY;
-    this.scene.add(root);
-    this.addCircle(x, z, 0.85);
+    const rig = this.makeQuad('horse', color);
+    rig.root.position.set(x, 0, z);
+    rig.root.rotation.y = rotY;
+    this.scene.add(rig.root);
+    const circle = this.addCircle(x, z, 0.85);
+    const b = this.paddockBox;
+    this.paddock.push({
+      mesh: rig.root,
+      rig,
+      home: new THREE.Vector3(x, 0, z),
+      target: new THREE.Vector3(
+        THREE.MathUtils.clamp(x + (Math.random() - 0.5) * 3, b.minX, b.maxX),
+        0,
+        THREE.MathUtils.clamp(z + (Math.random() - 0.5) * 3, b.minZ, b.maxZ),
+      ),
+      wait: Math.random() * 2,
+      speed: 0.68 + Math.random() * 0.1,
+      circle,
+    });
   }
 
-  private spawnRideableHorse(
-    x: number,
-    z: number,
-    rotY: number,
-    color: number,
-  ): void {
-    const { root, legs } = this.makeHorseMesh(color, { saddle: true });
-    root.position.set(x, 0, z);
-    root.rotation.y = rotY;
-    this.scene.add(root);
-    this.rideable = {
-      mesh: root,
-      legs,
-      mounted: false,
-      phase: 0,
-      radius: 0.9,
-    };
+  private spawnRideableHorse(x: number, z: number, rotY: number, color: number): void {
+    const rig = this.makeQuad('horse', color);
+    this.addSaddle(rig);
+    rig.root.position.set(x, 0, z);
+    rig.root.rotation.y = rotY;
+    this.scene.add(rig.root);
+    this.rideable = { mesh: rig.root, rig, mounted: false, phase: 0, radius: 0.9 };
     this.rideableInteractable = {
       id: 'horse',
       name: 'Cavalo (sela)',
-      position: root.position,
+      position: rig.root.position,
       radius: 2.4,
     };
     this.interactables.push(this.rideableInteractable);
@@ -2097,11 +2096,11 @@ export class ShtetlWorld {
 
   /** Fase do galope/passo — para som dos cascos. */
   getRidePhase(): number {
-    return this.rideable?.phase ?? 0;
+    return this.rideable?.rig.hoofPhase() ?? 0;
   }
 
   getRideBob(): number {
-    return this.rideable?.mesh.position.y ?? 0;
+    return this.rideable?.rig.bob ?? 0;
   }
 
   mountHorse(): boolean {
@@ -2116,95 +2115,45 @@ export class ShtetlWorld {
     if (!this.rideable?.mounted) return null;
     const h = this.rideable.mesh;
     this.rideable.mounted = false;
-    for (const leg of this.rideable.legs) {
-      leg.rotation.x = 0;
-      leg.rotation.z = 0;
-    }
-    this.rideable.mesh.position.y = 0;
-    // Jogador ao lado do cavalo
     const side = new THREE.Vector3(-Math.sin(h.rotation.y), 0, -Math.cos(h.rotation.y));
-    return new THREE.Vector3(
-      h.position.x + side.x * 1.4,
-      0,
-      h.position.z + side.z * 1.4,
-    );
+    return new THREE.Vector3(h.position.x + side.x * 1.4, 0, h.position.z + side.z * 1.4);
   }
 
   /** Mantém cavalo + sela sincronizados com o jogador enquanto montado. */
-  updateRide(dt: number, player: { x: number; z: number; facing: number; moving: boolean }): void {
+  updateRide(
+    dt: number,
+    player: { x: number; z: number; facing: number; moving: boolean; sprinting?: boolean },
+  ): void {
     const h = this.rideable;
-    if (!h?.mounted) return;
-    h.mesh.position.x = player.x;
-    h.mesh.position.z = player.z;
-    // Modelo do cavalo olha para +X local
-    h.mesh.rotation.y = player.facing - Math.PI / 2;
-
-    if (player.moving) {
-      h.phase += dt * 14;
-      // Cavalo olha +X → balanço frente/trás = rotation.z (não .x)
-      const swing = Math.sin(h.phase) * 0.55;
-      h.legs[0]!.rotation.z = swing; // traseira L
-      h.legs[1]!.rotation.z = -swing; // traseira R
-      h.legs[2]!.rotation.z = -swing; // dianteira L
-      h.legs[3]!.rotation.z = swing; // dianteira R
-      h.mesh.position.y = Math.abs(Math.sin(h.phase * 2)) * 0.06;
-    } else {
-      h.phase *= 0.9;
-      for (const leg of h.legs) leg.rotation.z *= 0.7;
-      h.mesh.position.y *= 0.8;
+    if (!h) return;
+    if (h.mounted) {
+      h.mesh.position.x = player.x;
+      h.mesh.position.z = player.z;
+      h.mesh.rotation.y = player.facing - Math.PI / 2;
+      const speed = player.moving ? (player.sprinting ? 13 * 1.4 : 13) : 0;
+      const gait: Gait = !player.moving ? 'idle' : player.sprinting ? 'gallop' : 'trot';
+      h.rig.setDrive({ speed, gait, graze: 0, lookYaw: 0, lookPitch: 0, lie: 0, alert: player.moving ? 0.3 : 0.1, chew: player.moving ? 0 : 0.3 });
+      h.rig.update(dt);
+      h.phase = h.rig.phase;
+      return;
     }
+    // Parado perto do celeiro: observa, mastiga e às vezes pasta
+    h.rig.setDrive({
+      speed: 0, gait: 'idle', graze: 0.15, lookYaw: 0, lookPitch: 0, lie: 0, alert: 0.15,
+      chew: 0.45 + Math.sin(performance.now() * 0.001) * 0.2,
+    });
+    h.rig.update(dt);
   }
 
-  private makeCow(color: number): {
-    root: THREE.Group;
-    legs: THREE.Object3D[];
-  } {
-    const g = new THREE.Group();
-    g.userData.dynamic = true;
-    forced = 'fur';
-    // Corpo mais baixo e largo que cavalo
-    const body = tag(new THREE.Mesh(new THREE.CapsuleGeometry(0.38, 0.85, 6, 16), placeholder), color, surfaceOf(color));
-    body.rotation.z = Math.PI / 2;
-    body.position.set(0, 0.85, 0);
-    body.castShadow = true;
-    g.add(body);
-    // Manchas claras
-    g.add(box(0.35, 0.28, 0.22, 0xf0ebe0, 0.15, 0.95, 0.28));
-    g.add(box(0.25, 0.22, 0.18, 0xf0ebe0, -0.25, 0.88, -0.25));
-    // Pescoço + cabeça
-    g.add(box(0.28, 0.4, 0.28, color, 0.55, 1.05, 0));
-    g.add(box(0.42, 0.28, 0.28, color, 0.85, 1.15, 0));
-    g.add(box(0.1, 0.08, 0.06, 0x1a1410, 1.05, 1.2, 0.1));
-    g.add(box(0.1, 0.08, 0.06, 0x1a1410, 1.05, 1.2, -0.1));
-    // Orelhas
-    g.add(box(0.08, 0.14, 0.06, color, 0.75, 1.35, 0.14));
-    g.add(box(0.08, 0.14, 0.06, color, 0.75, 1.35, -0.14));
-    // Chifres curtos
-    g.add(cyl(0.03, 0.025, 0.18, 0xe8d9b8, 0.72, 1.42, 0.12, 5));
-    g.add(cyl(0.03, 0.025, 0.18, 0xe8d9b8, 0.72, 1.42, -0.12, 5));
-    // Úbere simples
-    g.add(box(0.22, 0.14, 0.18, 0xe8d0c0, -0.15, 0.55, 0));
-    // Cauda
-    g.add(box(0.06, 0.45, 0.06, 0x3a2a1a, -0.65, 0.95, 0));
-    g.add(box(0.1, 0.12, 0.1, 0x2a1a10, -0.65, 0.7, 0));
-
-    const legs: THREE.Object3D[] = [];
-    for (const [lx, lz] of [
-      [0.35, 0.22],
-      [0.35, -0.22],
-      [-0.35, 0.22],
-      [-0.35, -0.22],
-    ] as [number, number][]) {
-      const leg = new THREE.Group();
-      leg.userData.dynamic = true;
-      leg.position.set(lx, 0.55, lz);
-      leg.add(cyl(0.08, 0.09, 0.55, color, 0, -0.28, 0, 6));
-      leg.add(box(0.14, 0.08, 0.16, 0x1a1410, 0, -0.55, 0.02));
-      g.add(leg);
-      legs.push(leg);
-    }
-    forced = null;
-    return { root: g, legs };
+  /** Olhar do animal para um ponto, em ângulo relativo ao corpo. */
+  private lookAtAnimal(mesh: THREE.Object3D, x: number, z: number): { yaw: number; pitch: number; dist: number } {
+    const dx = x - mesh.position.x;
+    const dz = z - mesh.position.z;
+    const dist = Math.hypot(dx, dz);
+    // O modelo olha para +X
+    const rel = Math.atan2(-dz, dx) - mesh.rotation.y;
+    const yaw = Math.atan2(Math.sin(rel), Math.cos(rel));
+    return { yaw: THREE.MathUtils.clamp(yaw, -1.1, 1.1), pitch: 0, dist };
   }
 
   /** Lago irregular no fundo sul + vacas pastando no gramado em volta. */
@@ -2214,12 +2163,10 @@ export class ShtetlWorld {
 
     this.scene.add(makeLake(cx, cz));
 
-    // Colisão da água (elipses aproximadas)
     this.addCircle(cx, cz, 4.2);
     this.addCircle(cx + 1.8, cz - 0.6, 2.4);
     this.addCircle(cx - 2.0, cz + 0.8, 2.3);
 
-    // Rota no gramado em volta do lago (fora da água)
     const ringR = 7.5;
     const cowColors = [0x6a5040, 0x4a3828, 0x8a6a48, 0x3a2a1c, 0x7a5a38];
     for (let i = 0; i < 5; i++) {
@@ -2235,23 +2182,20 @@ export class ShtetlWorld {
           z: cz + Math.sin(a) * r * 0.85,
         });
       }
-      const { root, legs } = this.makeCow(cowColors[i]!);
-      root.position.set(points[0]!.x, 0, points[0]!.z);
-      // Modelo da vaca olha para +X → compensar na rotação
-      root.rotation.y = Math.atan2(
-        points[1]!.x - points[0]!.x,
-        points[1]!.z - points[0]!.z,
-      ) - Math.PI / 2;
-      this.scene.add(root);
+      const rig = this.makeQuad('cow', cowColors[i]!);
+      rig.root.position.set(points[0]!.x, 0, points[0]!.z);
+      rig.root.rotation.y = Math.atan2(points[1]!.x - points[0]!.x, points[1]!.z - points[0]!.z) - Math.PI / 2;
+      this.scene.add(rig.root);
       this.cows.push({
-        mesh: root,
-        legs,
+        mesh: rig.root,
+        rig,
         points,
         index: 1,
-        wait: i * 0.35,
-        speed: 1.05 + (i % 3) * 0.2,
-        phase: Math.random() * Math.PI * 2,
+        wait: 1.2 + i * 0.4,
+        speed: 0.82 + (i % 3) * 0.08,
         radius: 0.75,
+        lie: 0,
+        lieT: 8 + i * 3,
       });
     }
   }
@@ -2852,69 +2796,139 @@ export class ShtetlWorld {
     playerPos?: { x: number; z: number },
   ): void {
     for (const cow of this.cows) {
-      if (paused) {
-        this.animateCowLegs(cow, false, dt);
-        continue;
-      }
-      if (cow.wait > 0) {
-        cow.wait -= dt;
-        this.animateCowLegs(cow, false, dt);
-        continue;
-      }
-
-      const target = cow.points[cow.index]!;
-      const dx = target.x - cow.mesh.position.x;
-      const dz = target.z - cow.mesh.position.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist < 0.5) {
-        cow.index = (cow.index + 1) % cow.points.length;
-        cow.wait = 0.8 + Math.random() * 2.5;
-        this.animateCowLegs(cow, false, dt);
-        continue;
-      }
-
-      const step = (cow.speed * dt) / dist;
-      let nx = cow.mesh.position.x + dx * step;
-      let nz = cow.mesh.position.z + dz * step;
-
-      if (playerPos) {
-        const pdx = nx - playerPos.x;
-        const pdz = nz - playerPos.z;
-        if (pdx * pdx + pdz * pdz < (cow.radius + 0.55) ** 2) {
-          cow.wait = 0.5 + Math.random() * 0.7;
-          this.animateCowLegs(cow, false, dt);
-          continue;
+      let moving = false;
+      let graze = 1;
+      let alert = 0;
+      let yaw = 0;
+      if (!paused) {
+        cow.lieT -= dt;
+        if (cow.lie < 0.5 && cow.lieT <= 0 && cow.wait > 0.6) {
+          cow.lie = 1;
+          cow.lieT = 8 + Math.random() * 7;
+        } else if (cow.lie > 0.5 && cow.lieT <= 0) {
+          cow.lie = 0;
+          cow.lieT = 16 + Math.random() * 10;
+        }
+        if (playerPos) {
+          const look = this.lookAtAnimal(cow.mesh, playerPos.x, playerPos.z);
+          if (look.dist < 5.5) {
+            alert = THREE.MathUtils.clamp(1 - look.dist / 5.5, 0, 1);
+            yaw = look.yaw;
+            graze = Math.min(graze, 1 - alert);
+            if (look.dist < 2.2) cow.lie = 0;
+          }
+        }
+        if (cow.lie > 0.5) {
+          /* deitada: só anima */
+        } else if (cow.wait > 0) {
+          cow.wait -= dt;
+        } else {
+          const target = cow.points[cow.index]!;
+          const dx = target.x - cow.mesh.position.x;
+          const dz = target.z - cow.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.5) {
+            cow.index = (cow.index + 1) % cow.points.length;
+            cow.wait = 2.2 + Math.random() * 3.5;
+          } else {
+            const step = (cow.speed * dt) / dist;
+            const nx = cow.mesh.position.x + dx * step;
+            const nz = cow.mesh.position.z + dz * step;
+            const blocked = !!playerPos && (nx - playerPos.x) ** 2 + (nz - playerPos.z) ** 2 < (cow.radius + 0.55) ** 2;
+            if (blocked) cow.wait = 0.6 + Math.random() * 0.8;
+            else if (this.collidesSolid(nx, nz, 0.5)) {
+              cow.index = (cow.index + 1) % cow.points.length;
+              cow.wait = 0.5;
+            } else {
+              cow.mesh.position.x = nx;
+              cow.mesh.position.z = nz;
+              const want = Math.atan2(dx, dz) - Math.PI / 2;
+              let turn = want - cow.mesh.rotation.y;
+              turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+              cow.mesh.rotation.y += turn * Math.min(1, dt * 2.2);
+              moving = true;
+              graze = 0;
+            }
+          }
         }
       }
-
-      if (this.collidesSolid(nx, nz, 0.5)) {
-        cow.index = (cow.index + 1) % cow.points.length;
-        cow.wait = 0.4;
-        this.animateCowLegs(cow, false, dt);
-        continue;
-      }
-
-      cow.mesh.position.x = nx;
-      cow.mesh.position.z = nz;
-      // Cabeça da vaca está em +X local
-      cow.mesh.rotation.y = Math.atan2(dx, dz) - Math.PI / 2;
-      this.animateCowLegs(cow, true, dt);
+      cow.rig.setDrive({
+        speed: moving ? cow.speed : 0,
+        gait: moving ? 'walk' : 'idle',
+        graze: moving ? 0 : graze,
+        lookYaw: yaw,
+        lookPitch: 0,
+        lie: cow.lie,
+        alert,
+        chew: moving ? 0.2 : 0.9,
+      });
+      cow.rig.update(dt);
     }
+    this.updatePaddock(dt, paused, playerPos);
   }
 
-  private animateCowLegs(cow: GrazingCow, moving: boolean, dt: number): void {
-    if (moving) {
-      cow.phase += dt * 7;
-      const swing = Math.sin(cow.phase) * 0.55;
-      cow.legs[0]!.rotation.x = swing;
-      cow.legs[1]!.rotation.x = -swing;
-      cow.legs[2]!.rotation.x = -swing;
-      cow.legs[3]!.rotation.x = swing;
-      cow.mesh.position.y = Math.abs(Math.sin(cow.phase * 2)) * 0.03;
-    } else {
-      for (const leg of cow.legs) leg.rotation.x *= 0.75;
-      cow.mesh.position.y *= 0.8;
+  private updatePaddock(dt: number, paused: boolean, playerPos?: { x: number; z: number }): void {
+    const b = this.paddockBox;
+    for (const h of this.paddock) {
+      let moving = false;
+      let gait: Gait = 'idle';
+      let yaw = 0;
+      let alert = 0.12;
+      let graze = 0.3;
+      let speed = 0;
+      if (!paused) {
+        if (playerPos) {
+          const look = this.lookAtAnimal(h.mesh, playerPos.x, playerPos.z);
+          if (look.dist < 7) {
+            alert = THREE.MathUtils.clamp(1.15 - look.dist / 7, 0.2, 1);
+            yaw = look.yaw;
+            graze = 0;
+          }
+        }
+        if (h.wait > 0) h.wait -= dt;
+        else {
+          const dx = h.target.x - h.mesh.position.x;
+          const dz = h.target.z - h.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.45) {
+            h.wait = 1.2 + Math.random() * 2.8;
+            h.target.set(
+              THREE.MathUtils.clamp(h.home.x + (Math.random() - 0.5) * 6, b.minX, b.maxX),
+              0,
+              THREE.MathUtils.clamp(h.home.z + (Math.random() - 0.5) * 5, b.minZ, b.maxZ),
+            );
+          } else {
+            speed = dist > 5.2 ? 1.9 : dist > 3.2 ? 1.12 : h.speed;
+            const step = (speed * dt) / dist;
+            const nx = h.mesh.position.x + dx * step;
+            const nz = h.mesh.position.z + dz * step;
+            if (!this.collidesSolid(nx, nz, 0.7)) {
+              h.mesh.position.x = nx;
+              h.mesh.position.z = nz;
+              h.circle.x = nx;
+              h.circle.z = nz;
+              const want = Math.atan2(dx, dz) - Math.PI / 2;
+              let turn = want - h.mesh.rotation.y;
+              turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+              h.mesh.rotation.y += turn * Math.min(1, dt * 3.6);
+              moving = true;
+              gait = speed > 1.7 ? 'gallop' : speed > 1.05 ? 'trot' : 'walk';
+              graze = 0;
+            } else h.wait = 0.4;
+          }
+        }
+      }
+      h.rig.setDrive({
+        speed: moving ? speed : 0,
+        gait,
+        graze: moving ? 0 : graze,
+        lookYaw: yaw,
+        lookPitch: alert > 0.45 ? 0.18 : 0,
+        lie: 0,
+        alert,
+        chew: moving ? 0 : 0.2,
+      });
+      h.rig.update(dt);
     }
   }
 

@@ -99,6 +99,8 @@ export class UiController {
   private screenEl!: HTMLElement;
   private hudEl!: HTMLElement;
   private hintEl!: HTMLElement;
+  private infoToggleEl!: HTMLElement;
+  private infoPanelEl!: HTMLElement;
   private dialogueEl!: HTMLElement;
   private reactionEl!: HTMLElement;
   private glossaryEl!: HTMLElement;
@@ -153,6 +155,8 @@ export class UiController {
       </div>
       <div class="camera-toast" id="camera-toast" role="status"></div>
       <div class="hint hidden" id="hint"></div>
+      <button type="button" class="info-toggle hidden" id="info-toggle" aria-expanded="false" aria-controls="info-panel" aria-label="Objetivo e informações">!</button>
+      <div class="info-panel hidden" id="info-panel" role="status"></div>
       <div class="dialogue hidden" id="dialogue">
         <div class="status" id="dlg-status"></div>
         <div class="speaker" id="dlg-speaker"></div>
@@ -194,6 +198,8 @@ export class UiController {
     this.screenEl = this.$('screen');
     this.hudEl = this.$('hud');
     this.hintEl = this.$('hint');
+    this.infoToggleEl = this.$('info-toggle');
+    this.infoPanelEl = this.$('info-panel');
     this.dialogueEl = this.$('dialogue');
     this.reactionEl = this.$('reaction');
     this.glossaryEl = this.$('glossary');
@@ -239,6 +245,7 @@ export class UiController {
       camBtn.blur();
     });
     this.bindCompactHud(soundBtn);
+    this.bindInfoPanel();
   }
 
   private cycleCamera(): void {
@@ -268,6 +275,7 @@ export class UiController {
       // O botão de som mora no painel enquanto ele estiver disponível
       if (compact && visible) { if (soundBtn.parentElement !== body) body.insertBefore(soundBtn, this.$('camera-toggle')); }
       else if (soundBtn.parentElement !== this.root) this.root.prepend(soundBtn);
+      this.syncInfoUi();
     };
     toggle.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -275,7 +283,9 @@ export class UiController {
       toggle.blur();
     });
     window.addEventListener('pointerdown', (e) => {
-      if (!this.hudEl.contains(e.target as Node)) this.setHudOpen(false);
+      const target = e.target as Node;
+      if (!this.hudEl.contains(target)) this.setHudOpen(false);
+      if (!this.infoToggleEl.contains(target) && !this.infoPanelEl.contains(target)) this.setInfoOpen(false);
     }, true);
     narrow.addEventListener('change', sync);
     const watch = new MutationObserver(sync);
@@ -285,9 +295,43 @@ export class UiController {
   }
 
   private setHudOpen(open: boolean): void {
+    if (open) this.setInfoOpen(false);
     if (this.hudEl.classList.contains('open') === open) return;
     this.hudEl.classList.toggle('open', open);
     this.$('hud-toggle').setAttribute('aria-expanded', String(open));
+  }
+
+  /** No celular, o objetivo e as dicas ficam atrás do botão !. */
+  private bindInfoPanel(): void {
+    this.infoToggleEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setHudOpen(false);
+      this.setInfoOpen(this.infoPanelEl.classList.contains('hidden'));
+      this.infoToggleEl.blur();
+    });
+  }
+
+  private setInfoOpen(open: boolean): void {
+    const show = open && !this.infoToggleEl.classList.contains('hidden');
+    this.infoPanelEl.classList.toggle('hidden', !show);
+    this.infoToggleEl.setAttribute('aria-expanded', String(show));
+    this.infoToggleEl.classList.toggle('open', show);
+  }
+
+  private syncInfoUi(): void {
+    const compact = document.body.classList.contains('hud-compact');
+    const hasHint = this.mode === 'playing' && !this.hintEl.classList.contains('hidden') && !!this.hintEl.textContent;
+    const show = compact && hasHint;
+    this.infoToggleEl.classList.toggle('hidden', !show);
+    this.infoPanelEl.textContent = this.hintEl.textContent;
+    const text = this.hintEl.textContent ?? '';
+    this.infoToggleEl.classList.toggle('notice', show && (text.includes('[ E ]') || text.includes('Descer')));
+    if (!show) this.setInfoOpen(false);
+  }
+
+  private hideHint(): void {
+    this.hintEl.classList.add('hidden');
+    this.syncInfoUi();
   }
 
   private $(id: string): HTMLElement {
@@ -524,7 +568,7 @@ export class UiController {
         <button type="button" class="title-btn" id="btn-start">Começar</button>
         <button type="button" class="title-btn title-btn-mobile" id="btn-mobile">Jogar no celular</button>
       </div>
-      <p class="mobile-tip">No celular: use a tela deitada (paisagem). Joystick à esquerda, botões à direita.</p>
+      <p class="mobile-tip">No celular o jogo fica com a tela deitada. Joystick à esquerda, botões à direita.</p>
       <div class="prompt">[ Enter / A ] Começar · [ M ] Som</div>
     `;
     this.$('btn-start').addEventListener('click', (e) => {
@@ -571,11 +615,12 @@ export class UiController {
 
   setHint(text: string | null): void {
     if (!text || this.mode !== 'playing') {
-      this.hintEl.classList.add('hidden');
+      this.hideHint();
       return;
     }
     this.hintEl.textContent = text;
     this.hintEl.classList.remove('hidden');
+    this.syncInfoUi();
   }
 
   refreshHud(): void {
@@ -620,7 +665,7 @@ export class UiController {
     this.phase = 'turn';
     this.pendingDone = false;
     this.pendingPractice = null;
-    this.hintEl.classList.add('hidden');
+    this.hideHint();
     this.lockHintEl.classList.add('hidden');
     this.glossaryEl.classList.add('hidden');
     this.dialogueEl.classList.remove('hidden');
@@ -759,7 +804,7 @@ export class UiController {
 
   private startPractice(topic: PracticeTopic): void {
     this.mode = 'practice';
-    this.hintEl.classList.add('hidden');
+    this.hideHint();
     this.lockHintEl.classList.add('hidden');
     this.crosshairEl.classList.add('hidden');
     this.touch?.setGameplayVisible(!!this.touch?.isEnabled());
@@ -783,7 +828,7 @@ export class UiController {
       .map((v) => `<li>${v.yiddish} — ${v.portuguese}</li>`)
       .join('');
     this.glossaryEl.classList.remove('hidden');
-    this.hintEl.classList.add('hidden');
+    this.hideHint();
   }
 
   private closeGlossary(): void {
@@ -865,7 +910,7 @@ E o shtetl inteiro sorri.</p>
   showLibraryJoin(defaults?: { name?: string; code?: string }): void {
     this.mode = 'libraryJoin';
     this.libraryJoinBusy = false;
-    this.hintEl.classList.add('hidden');
+    this.hideHint();
     this.libraryHudEl.classList.add('hidden');
     this.libraryJoinEl.classList.remove('hidden');
     const err = this.$('library-join-error');
@@ -911,7 +956,7 @@ E o shtetl inteiro sorri.</p>
 
   startCoopFall(room: LibraryRoom): void {
     this.mode = 'coop';
-    this.hintEl.classList.add('hidden');
+    this.hideHint();
     this.libraryHudEl.classList.add('hidden');
     this.coopGame?.destroy();
     this.coopGame = new CoopFallGame(this.practiceEl, room, () => {
@@ -959,7 +1004,7 @@ E o shtetl inteiro sorri.</p>
 
   private hidePlayUi(): void {
     this.hudEl.classList.add('hidden');
-    this.hintEl.classList.add('hidden');
+    this.hideHint();
     this.dialogueEl.classList.add('hidden');
     this.reactionEl.classList.add('hidden');
     this.glossaryEl.classList.add('hidden');

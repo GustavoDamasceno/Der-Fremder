@@ -12,6 +12,7 @@ import {
 } from '../world/ShtetlWorld';
 import { performBeat } from '../world/characters/acting';
 import { FixedCameraPlayer, CAMERA_LABELS } from '../world/FixedCameraPlayer';
+import { FirstPersonArms } from '../world/FirstPersonArms';
 import { UiController } from '../ui/UiController';
 import { Footsteps } from '../audio/Footsteps';
 import { SoundManager } from '../audio/SoundManager';
@@ -30,6 +31,7 @@ export class GameApp {
   private player: FixedCameraPlayer;
   private ui: UiController;
   private playerRig: PersonRig;
+  private readonly fpArms: FirstPersonArms;
   private walkPhase = { value: 0 };
   private footsteps = new Footsteps();
   private gamepad = new GamepadInput();
@@ -72,6 +74,10 @@ export class GameApp {
     this.sceneRenderer = new SceneRenderer(this.renderer, this.world.scene, this.player.camera);
     this.player.setGamepad(this.gamepad);
     this.player.setTouch(this.touch);
+    // Os braços da primeira pessoa são filhos da câmera, então ela precisa estar na cena
+    this.world.scene.add(this.player.camera);
+    this.fpArms = new FirstPersonArms();
+    this.player.camera.add(this.fpArms.root);
 
     // Personagem 3D do jogador
     this.playerRig = makePerson('player');
@@ -119,6 +125,8 @@ export class GameApp {
     this.playerRig = makePerson('player', coat != null ? { coat } : undefined);
     this.playerRig.root.position.copy(pos);
     this.playerRig.root.rotation.y = rotY;
+    this.playerRig.root.visible = !this.player.hidesBody();
+    this.fpArms.setCoat(coat ?? 0x8a3c3c);
     this.world.scene.add(this.playerRig.root);
   }
 
@@ -459,7 +467,7 @@ export class GameApp {
     this.ui.setGamepadStatus(this.gamepad.isConnected, this.gamepad.displayName);
 
     const canMove =
-      this.playing && this.ui.currentMode === 'playing';
+      this.playing && this.ui.currentMode === 'playing' && !this.touch.needsRotate();
 
     this.player.update(dt, this.world, canMove);
     this.world.updateGrass(dt, {
@@ -482,6 +490,7 @@ export class GameApp {
       z: this.player.position.z,
       facing: this.player.facing,
       moving: canMove && this.player.moving,
+      sprinting: canMove && this.player.sprinting,
     });
 
     if (this.ui.currentMode !== 'dialogue') this.endConversation();
@@ -491,6 +500,18 @@ export class GameApp {
     body.position.z = this.player.position.z;
     const turn = Math.atan2(Math.sin(this.player.facing - body.rotation.y), Math.cos(this.player.facing - body.rotation.y));
     body.rotation.y = mounted ? this.player.facing : body.rotation.y + turn * Math.min(1, dt * 14);
+    body.visible = !this.player.hidesBody();
+    const showArms = this.player.cameraMode === 'first' && this.player.hidesBody();
+    if (showArms) {
+      this.fpArms.update(dt, {
+        moving: canMove && this.player.moving,
+        sprinting: canMove && this.player.sprinting,
+        mounted,
+        phase: this.walkPhase.value,
+      });
+    } else {
+      this.fpArms.setVisible(false);
+    }
 
     if (mounted) {
       // Pose sentada na sela

@@ -812,7 +812,7 @@ export function bakeSurfaces(root: THREE.Object3D, emitters?: Emitter[]): void {
   const visit = (o: THREE.Object3D) => {
     for (const ch of [...o.children]) {
       if (ch.userData.dynamic) { bakeSurfaces(ch); continue; }
-      if ((ch as THREE.InstancedMesh).isInstancedMesh || ch.name.startsWith('character:')) continue;
+      if ((ch as THREE.InstancedMesh).isInstancedMesh || ch.name.startsWith('character:') || ch.name.startsWith('animal:')) continue;
       const mesh = ch as THREE.Mesh;
       const t = mesh.userData.pbr as Tag | undefined;
       if (t && mesh.isMesh) {

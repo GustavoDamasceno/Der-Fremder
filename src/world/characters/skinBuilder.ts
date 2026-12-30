@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { pigment, surfaceId, type Surface } from '../pbr';
-import { boneIndex, type BoneName } from './skeleton';
+import { boneIndex } from './skeleton';
 
-export type Weights = [BoneName, number][];
+export type Weights = [string, number][];
 export type WeightFn = (x: number, y: number, z: number) => Weights;
-export type Bind = BoneName | WeightFn;
+export type Bind = string | WeightFn;
 
 export type Ring = { y: number; rx: number; rz: number; x?: number; z?: number; /** Volume extra só na frente. */ front?: number };
 
@@ -61,6 +61,8 @@ export class SkinBuilder {
   /** Exceções por cor (pele, cabelo, metal...). */
   readonly byColor = new Map<number, Surface>();
   private curId = 0;
+  /** Índice de cada osso no esqueleto que vai deformar a malha. */
+  constructor(private readonly index: Readonly<Record<string, number>> = boneIndex) {}
   private paint(c: number): void {
     const s = this.byColor.get(c) ?? this.surface;
     this.curId = surfaceId(s);
@@ -73,7 +75,7 @@ export class SkinBuilder {
     const sum = top.reduce((a, e) => a + e[1], 0) || 1;
     for (let i = 0; i < 4; i++) {
       const e = top[i];
-      this.si.push(e ? boneIndex[e[0]] : 0);
+      this.si.push(e ? (this.index[e[0]] ?? 0) : 0);
       this.sw.push(e ? e[1] / sum : 0);
     }
     if (this.xform) {

@@ -19,6 +19,9 @@ export class TouchControls {
   private interactPressed = false;
   private confirmPressed = false;
   private glossaryPressed = false;
+  private promptEl: HTMLElement | null = null;
+  private watchingOrientation = false;
+  private readonly onOrientation = () => this.syncOrientation();
 
   mount(parent: HTMLElement): void {
     if (this.root) return;
@@ -41,6 +44,19 @@ export class TouchControls {
     this.padEl = el.querySelector('#touch-stick') as HTMLElement;
     this.knobEl = el.querySelector('#touch-stick-knob') as HTMLElement;
 
+    const prompt = document.createElement('div');
+    prompt.id = 'rotate-prompt';
+    prompt.className = 'rotate-prompt hidden';
+    prompt.setAttribute('role', 'dialog');
+    prompt.setAttribute('aria-live', 'polite');
+    prompt.innerHTML = `
+      <div class="rotate-phone" aria-hidden="true"></div>
+      <p>Vire o celular</p>
+      <span>O jogo usa a tela deitada.</span>
+    `;
+    parent.appendChild(prompt);
+    this.promptEl = prompt;
+
     this.bindStick();
     this.bindButton(el.querySelector('#touch-e') as HTMLButtonElement, 'interact');
     this.bindButton(el.querySelector('#touch-ok') as HTMLButtonElement, 'confirm');
@@ -54,7 +70,17 @@ export class TouchControls {
   setEnabled(on: boolean): void {
     this.enabled = on;
     document.body.classList.toggle('touch-mode', on);
-    this.refreshVisibility();
+    if (on) this.watchOrientation(true);
+    else {
+      this.watchOrientation(false);
+      void this.releaseLandscape();
+    }
+    this.syncOrientation();
+  }
+
+  /** Celular em pé durante o modo mobile: o jogo espera a tela deitar. */
+  needsRotate(): boolean {
+    return this.enabled && this.isPortrait();
   }
 
   /** Mostra o pad só durante o jogo (não na tela título). */
@@ -65,7 +91,7 @@ export class TouchControls {
 
   private refreshVisibility(): void {
     if (!this.root) return;
-    const show = this.enabled && this.visible;
+    const show = this.enabled && this.visible && !this.isPortrait();
     this.root.classList.toggle('hidden', !show);
     if (!show) this.resetStick();
   }
@@ -98,22 +124,68 @@ export class TouchControls {
     return true;
   }
 
-  /** Tenta fullscreen + trava em paisagem (quando o browser permitir). */
+  /** Tela cheia e trava em paisagem, quando o navegador permitir. */
   async requestLandscape(): Promise<void> {
     try {
       const root = document.documentElement;
-      if (root.requestFullscreen) await root.requestFullscreen();
+      if (!document.fullscreenElement && root.requestFullscreen) {
+        await root.requestFullscreen();
+      }
+    } catch {
+      /* ignore */
+    }
+    await this.lockLandscape();
+  }
+
+  private async lockLandscape(): Promise<void> {
+    const orient = (screen as Screen & {
+      orientation?: { lock?: (o: string) => Promise<void> };
+    }).orientation;
+    if (!orient?.lock) return;
+    try {
+      await orient.lock('landscape');
+    } catch {
+      // Alguns navegadores só aceitam a trava com a tela já deitada
+      try {
+        await orient.lock('landscape-primary');
+      } catch {
+        /* iOS e outros sem trava: a tela de virar o celular segura o jogo */
+      }
+    }
+  }
+
+  private async releaseLandscape(): Promise<void> {
+    try {
+      (screen as Screen & { orientation?: { unlock?: () => void } }).orientation?.unlock?.();
     } catch {
       /* ignore */
     }
     try {
-      const orient = (screen as Screen & {
-        orientation?: { lock?: (o: string) => Promise<void> };
-      }).orientation;
-      if (orient?.lock) await orient.lock('landscape');
+      if (document.fullscreenElement) await document.exitFullscreen();
     } catch {
-      /* iOS / browsers sem lock — usuário gira manualmente */
+      /* ignore */
     }
+  }
+
+  private watchOrientation(on: boolean): void {
+    if (on === this.watchingOrientation) return;
+    this.watchingOrientation = on;
+    const method = on ? 'addEventListener' : 'removeEventListener';
+    window[method]('resize', this.onOrientation);
+    window[method]('orientationchange', this.onOrientation);
+    screen.orientation?.addEventListener?.('change', this.onOrientation);
+  }
+
+  private isPortrait(): boolean {
+    return window.innerHeight > window.innerWidth;
+  }
+
+  private syncOrientation(): void {
+    const block = this.needsRotate();
+    this.promptEl?.classList.toggle('hidden', !block);
+    document.body.classList.toggle('await-landscape', block);
+    this.refreshVisibility();
+    if (this.enabled && !this.isPortrait()) void this.lockLandscape();
   }
 
   private bindStick(): void {

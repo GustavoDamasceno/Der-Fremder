@@ -263,6 +263,69 @@ body,
   display: none;
 }
 
+.info-toggle,
+.info-panel {
+  display: none;
+}
+
+body.hud-compact .hint {
+  display: none;
+}
+
+body.hud-compact .info-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: max(0.6rem, env(safe-area-inset-top));
+  right: max(0.6rem, env(safe-area-inset-right));
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  border: 2px solid rgba(201, 162, 39, 0.75);
+  background: rgba(26, 20, 16, 0.42);
+  color: #e8d9b8;
+  font-family: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  z-index: 20;
+}
+
+body.hud-compact .info-toggle.hidden,
+body.hud-compact .info-panel.hidden {
+  display: none;
+}
+
+body.hud-compact .info-toggle.notice {
+  border-color: #c9a227;
+  background: rgba(26, 20, 16, 0.62);
+}
+
+body.hud-compact .info-toggle.open {
+  background: rgba(26, 20, 16, 0.78);
+}
+
+body.hud-compact .info-panel {
+  display: block;
+  position: absolute;
+  top: calc(max(0.6rem, env(safe-area-inset-top)) + 3rem);
+  right: max(0.6rem, env(safe-area-inset-right));
+  width: min(16.5rem, calc(100vw - 5.5rem));
+  padding: 0.75rem 0.85rem;
+  background: rgba(26, 20, 16, 0.88);
+  border: 2px solid #c9a227;
+  color: #e8d9b8;
+  font-size: 0.48rem;
+  line-height: 1.7;
+  text-align: left;
+  z-index: 20;
+  pointer-events: auto;
+}
+
 .dialogue {
   position: absolute;
   left: 50%;
@@ -912,6 +975,64 @@ body,
   color: #8a7060 !important;
   max-width: 26rem !important;
   line-height: 1.7 !important;
+}
+
+/* —— Celular em pé: pede para deitar a tela —— */
+.rotate-prompt {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  padding: 1.5rem;
+  text-align: center;
+  background: rgba(16, 22, 32, 0.94);
+  color: #e8d9b8;
+  pointer-events: auto;
+}
+
+.rotate-prompt.hidden {
+  display: none;
+}
+
+.rotate-prompt p {
+  font-size: clamp(0.7rem, 3.4vw, 0.95rem);
+  color: #e8d9b8;
+}
+
+.rotate-prompt span {
+  font-size: clamp(0.42rem, 2.2vw, 0.55rem);
+  color: #c9a227;
+  line-height: 1.6;
+}
+
+.rotate-phone {
+  width: 2.4rem;
+  height: 4.1rem;
+  border: 3px solid #c9a227;
+  border-radius: 0.45rem;
+  position: relative;
+  animation: rotate-phone 1.6s ease-in-out infinite;
+}
+
+.rotate-phone::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0.28rem;
+  width: 0.7rem;
+  height: 0.18rem;
+  margin-left: -0.35rem;
+  border-radius: 1rem;
+  background: #c9a227;
+}
+
+@keyframes rotate-phone {
+  0%, 35% { transform: rotate(0deg); }
+  65%, 100% { transform: rotate(-90deg); }
 }
 
 /* —— Controles touch (paisagem) —— */

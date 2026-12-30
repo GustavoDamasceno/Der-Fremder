@@ -154,7 +154,7 @@ export class ClothSystem {
         const w = (typeof spec.bind === 'string' ? [[spec.bind, 1] as [BoneName, number]] : spec.bind(x, y, z))
           .filter((e) => e[1] > 0.001).sort((a, b) => b[1] - a[1]).slice(0, 4);
         const sum = w.reduce((a, e) => a + e[1], 0) || 1;
-        w.forEach((e, j) => { P.bi[i * 4 + j] = boneIndex[e[0]]; P.bw[i * 4 + j] = e[1] / sum; });
+        w.forEach((e, j) => { P.bi[i * 4 + j] = boneIndex[e[0] as BoneName]; P.bw[i * 4 + j] = e[1] / sum; });
         const free = r < pinned ? 0 : (r - pinned + 1) / (rows - pinned);
         P.maxD[i] = spec.slack * Math.pow(free, 0.8);
       }
