@@ -107,7 +107,7 @@ export class FixedCameraPlayer {
       55,
       window.innerWidth / window.innerHeight,
       0.1,
-      280,
+      320,
     );
 
     window.addEventListener('keydown', (e) => {

@@ -31,6 +31,7 @@ export function applyWalkCycle(
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 import { buildProceduralBuilding, rollBuilding, type BuildingOptions, type BuildingStyle } from './proceduralBuildings';
 import { buildOutskirts, roadClearRects, type HamletWalker, type PastureSpot } from './outskirts';
+import { buildWings, wingClearRects } from './wings';
 
 export interface Collider {
   minX: number;
@@ -105,6 +106,8 @@ type HamletPerson = HamletWalker & {
   index: number;
   wait: number;
   phase: { value: number };
+  circle: CircleSolid;
+  radius: number;
 };
 
 /** Cavalo que o jogador pode montar. */
@@ -532,6 +535,7 @@ export class ShtetlWorld {
   private paddockBox = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   private readonly hamletFolk: HamletPerson[] = [];
   private outskirtsEmitters: Emitter[] = [];
+  private wingsEmitters: Emitter[] = [];
   private grass: DynamicGrass | null = null;
   private readonly city = new CityScape({
     isBlocked: (x, z, r) => this.collidesSolid(x, z, r),
@@ -643,6 +647,7 @@ export class ShtetlWorld {
     this.buildNpcs();
     this.scene.add(this.city.build());
     this.buildOutskirtsRegion();
+    this.buildWingsRegion();
 
     // Empacota o shtetl num grupo (cenário separado da sinagoga / escola)
     this.packOutdoor();
@@ -656,6 +661,7 @@ export class ShtetlWorld {
     bakeSurfaces(this.outdoor, this.nightLights.emitters);
     this.nightLights.emitters.push(...this.city.batch.emitters);
     this.nightLights.emitters.push(...this.outskirtsEmitters);
+    this.nightLights.emitters.push(...this.wingsEmitters);
     this.outdoor.traverse((o) => {
       const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
       if (mat?.userData?.nightSign) this.nightLights.signs.push({ mat, power: 1.2, pos: o.getWorldPosition(new THREE.Vector3()) });
@@ -779,12 +785,36 @@ export class ShtetlWorld {
     this.scene.add(built.group);
     this.outskirtsEmitters = built.emitters;
     for (const spot of built.animals) this.addPastureAnimal(spot);
-    for (const walker of built.walkers) {
-      const rig = makePerson(walker.style);
-      rig.root.position.set(walker.x, 0, walker.z);
-      this.scene.add(rig.root);
-      this.hamletFolk.push({ ...walker, rig, index: 1, wait: 0.6, phase: { value: 0 } });
-    }
+    for (const walker of built.walkers) this.addHamletPerson(walker);
+  }
+
+  /** Campos, estradas de terra e propriedades a leste e a oeste do mapa. */
+  private buildWingsRegion(): void {
+    const built = buildWings({
+      addBox: (x, z, w, d) => this.addCollider(x, z, w, d),
+      addCircle: (x, z, r) => this.addCircle(x, z, r),
+      isBlocked: (x, z, r) => this.collidesSolid(x, z, r),
+    });
+    this.scene.add(built.group);
+    this.wingsEmitters = built.emitters;
+    for (const spot of built.animals) this.addPastureAnimal(spot);
+    for (const walker of built.walkers) this.addHamletPerson(walker);
+  }
+
+  private addHamletPerson(walker: HamletWalker): void {
+    const rig = makePerson(walker.style);
+    rig.root.position.set(walker.x, 0, walker.z);
+    this.scene.add(rig.root);
+    const radius = 0.55;
+    this.hamletFolk.push({
+      ...walker,
+      rig,
+      index: 1,
+      wait: 0.6,
+      phase: { value: 0 },
+      circle: this.addCircle(walker.x, walker.z, radius),
+      radius,
+    });
   }
 
   private addPastureAnimal(spot: PastureSpot): void {
@@ -819,15 +849,20 @@ export class ShtetlWorld {
     });
   }
 
-  private updateHamlet(dt: number, paused: boolean): void {
+  private updateHamlet(dt: number, paused: boolean, playerPos?: { x: number; z: number }): void {
     for (const person of this.hamletFolk) {
-      if (paused) {
+      const hold = () => {
+        person.circle.x = person.rig.root.position.x;
+        person.circle.z = person.rig.root.position.z;
         applyWalkCycle(person.rig, false, dt, person.phase);
+      };
+      if (paused) {
+        hold();
         continue;
       }
       if (person.wait > 0) {
         person.wait -= dt;
-        applyWalkCycle(person.rig, false, dt, person.phase);
+        hold();
         continue;
       }
       const target = person.points[person.index]!;
@@ -837,20 +872,30 @@ export class ShtetlWorld {
       if (dist < 0.35) {
         person.index = (person.index + 1) % person.points.length;
         person.wait = 1.4;
-        applyWalkCycle(person.rig, false, dt, person.phase);
+        hold();
         continue;
       }
       const step = Math.min(dist, 1.35 * dt);
       const nx = person.rig.root.position.x + (dx / dist) * step;
       const nz = person.rig.root.position.z + (dz / dist) * step;
-      if (!this.collidesSolid(nx, nz, 0.4)) {
+      const hitPlayer = !!playerPos && (nx - playerPos.x) ** 2 + (nz - playerPos.z) ** 2 < (person.radius + 0.55) ** 2;
+      const hitFolk = this.hamletFolk.some((other) => {
+        if (other === person) return false;
+        const ox = other.rig.root.position.x;
+        const oz = other.rig.root.position.z;
+        return (nx - ox) ** 2 + (nz - oz) ** 2 < (person.radius + other.radius) ** 2;
+      });
+      if (!hitPlayer && !hitFolk && !this.collidesSolid(nx, nz, 0.4, person.circle)) {
         person.rig.root.position.x = nx;
         person.rig.root.position.z = nz;
         person.rig.root.rotation.y = Math.atan2(dx, dz);
+        person.circle.x = nx;
+        person.circle.z = nz;
+        applyWalkCycle(person.rig, true, dt, person.phase, { speed: 1.35 });
       } else {
         person.wait = 0.8;
+        hold();
       }
-      applyWalkCycle(person.rig, person.wait <= 0, dt, person.phase, { speed: 1.35 });
     }
   }
 
@@ -858,21 +903,22 @@ export class ShtetlWorld {
     this.grass = new DynamicGrass(this.scene);
     this.grass.clearAreas(roadRects());
     this.grass.clearAreas(roadClearRects());
+    this.grass.clearAreas(wingClearRects());
     this.scene.add(this.grass.ground(480));
 
-    const addPath = (w: number, d: number, x: number, z: number) => {
-      this.scene.add(cobblePath(w, d, x, 0.02, z));
+    const addPath = (w: number, d: number, x: number, z: number, y = 0.034) => {
+      this.scene.add(cobblePath(w, d, x, y, z));
     };
 
     // As ruas principais são calçadas pelo CityScape; aqui ficam as ruelas de pedestre.
-    addPath(7, 20, 0, 36);
+    addPath(7, 22.4, 0, 34.8, 0.036);
     // Travessa até a praça da biblioteca
-    addPath(14, 6.5, 52, -28);
+    addPath(14, 6.5, 52, -28, 0.034);
     // Rua transversal no fundo norte
-    addPath(56, 6.5, 0, 34);
+    addPath(56, 6.5, 0, 34, 0.033);
     // Travessas laterais no norte
-    addPath(6, 20, -18, 30);
-    addPath(6, 20, 18, 30);
+    addPath(6, 20, -18, 30, 0.035);
+    addPath(6, 20, 18, 30, 0.035);
 
   }
 
@@ -1186,7 +1232,7 @@ export class ShtetlWorld {
 
   private applyOutdoorSky(): void {
     this.scene.background = new THREE.Color();
-    this.scene.fog = new THREE.Fog(0xffffff, 68, 205);
+    this.scene.fog = new THREE.Fog(0xffffff, 72, 268);
   }
 
   /** Avança o relógio e aplica o estado de iluminação ao cenário atual. */
@@ -2337,13 +2383,11 @@ export class ShtetlWorld {
     this.buildLakeAndCows();
 
 
-    // A vila original continua fechada a leste, oeste e sul.
-    // O norte se abre para a estrada de terra e a segunda vila.
-    const bound = 64;
-    this.addCollider(0, -bound - 1, 140, 2);
-    this.addCollider(-bound - 1, 66, 2, 272);
-    this.addCollider(bound + 1, 66, 2, 272);
-    this.addCollider(0, 201, 140, 2);
+    // Sul e norte fecham o território; leste e oeste abrem as novas regiões rurais.
+    this.addCollider(0, -65, 400, 2);
+    this.addCollider(-189, 68, 2, 270);
+    this.addCollider(189, 68, 2, 270);
+    this.addCollider(0, 201, 400, 2);
   }
 
   /** Símbolos e detalhes judaicos — sempre no gramado, fora das paredes. */
@@ -2662,7 +2706,7 @@ export class ShtetlWorld {
   ): void {
     this.animateCharacters(dt, playerPos);
     if (this.isAnyIndoor()) return;
-    this.updateHamlet(dt, paused);
+    this.updateHamlet(dt, paused, playerPos);
     const playerR = 0.55;
 
     for (const npc of this.npcs) {
@@ -3061,7 +3105,7 @@ export class ShtetlWorld {
   }
 
   /** Colisão só com prédios / props (sem NPCs) — para patrulha. */
-  private collidesSolid(x: number, z: number, radius: number): boolean {
+  private collidesSolid(x: number, z: number, radius: number, ignore?: CircleSolid): boolean {
     for (const c of this.colliders) {
       const nearestX = Math.max(c.minX, Math.min(x, c.maxX));
       const nearestZ = Math.max(c.minZ, Math.min(z, c.maxZ));
@@ -3070,6 +3114,7 @@ export class ShtetlWorld {
       if (dx * dx + dz * dz < radius * radius) return true;
     }
     for (const c of this.circles) {
+      if (c === ignore) continue;
       const dx = x - c.x;
       const dz = z - c.z;
       const minDist = radius + c.r;
@@ -3156,6 +3201,15 @@ export class ShtetlWorld {
       const dz = z - npc.position.z;
       const minDist = radius + npc.radius;
       if (dx * dx + dz * dz < minDist * minDist) return true;
+    }
+
+    if (!this.isAnyIndoor()) {
+      for (const person of this.hamletFolk) {
+        const dx = x - person.rig.root.position.x;
+        const dz = z - person.rig.root.position.z;
+        const minDist = radius + person.radius;
+        if (dx * dx + dz * dz < minDist * minDist) return true;
+      }
     }
 
     if (!this.isAnyIndoor()) {

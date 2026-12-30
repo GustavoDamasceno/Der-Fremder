@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { InstancedBatch, Rng, shade, type Frame } from './InstancedBatch';
 import { addParkedCart } from './horseCarts';
 import { buildProceduralBuilding, type BuildingStyle } from './proceduralBuildings';
-import { dirtPatch, dirtRibbon } from './dirtPath';
+import { dirtPatch, dirtRibbon, type DirtJoin } from './dirtPath';
 import type { Emitter } from './nightLights';
 import type { PersonStyle } from './characters/cast';
 
@@ -40,7 +40,7 @@ const STRAW = [0xc9a227, 0xd4b44a, 0xb8922a];
 
 /** Eixo da trilha, do fim da avenida norte até a segunda vila. */
 const WAYPOINTS: [number, number][] = [
-  [0.1, 62.4],
+  [0.1, 62.45],
   [1.6, 70],
   [2.8, 78],
   [-0.4, 88],
@@ -91,9 +91,14 @@ const ROAD = densify(WAYPOINTS, 0.85);
 
 export function distanceToRoad(x: number, z: number): number {
   let best = Infinity;
-  for (const p of ROAD) {
-    const d = Math.hypot(p.x - x, p.z - z);
-    if (d < best) best = d;
+  for (let i = 0; i < ROAD.length - 1; i++) {
+    const a = ROAD[i]!;
+    const b = ROAD[i + 1]!;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2));
+    best = Math.min(best, Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t)));
   }
   return best;
 }
@@ -103,7 +108,7 @@ export function roadClearRects(): { minX: number; maxX: number; minZ: number; ma
   const rects = [];
   for (let i = 0; i < ROAD.length; i += 3) {
     const p = ROAD[i]!;
-    const pad = p.z > 157 ? 4.6 : 3.6;
+    const pad = p.z > 157 ? 5.4 : 4.2;
     rects.push({ minX: p.x - pad, maxX: p.x + pad, minZ: p.z - pad, maxZ: p.z + pad });
   }
   return rects;
@@ -145,12 +150,35 @@ export function buildOutskirts(host: OutskirtsHost): {
   buildHamlet(batch, rng, host, animals, soils);
 
   const group = batch.build('outskirts');
-  const hamletHalf = (s: Sample) => (s.z > 157 ? 3.2 : 2.08) + Math.sin(s.dist * 0.13) * 0.28;
-  group.add(dirtRibbon(ROAD, hamletHalf));
+  const hamletHalf = (s: Sample) => {
+    const rural = (s.z > 157 ? 2.72 : 2.08) + Math.sin(s.dist * 0.13) * 0.28;
+    if (s.z >= 72) return rural;
+    const t = Math.min(1, Math.max(0, (s.z - 62.45) / 9.55));
+    const e = t * t * (3 - 2 * t);
+    return 2.55 * (1 - e) + rural * e;
+  };
   const leftJoin = joinOnRoad(170.6, -1);
   const rightJoin = joinOnRoad(171.1, 1);
-  group.add(dirtRibbon(densify([[-10.8, 170.4], leftJoin], 0.7), () => 1.42, 0.036));
-  group.add(dirtRibbon(densify([rightJoin, [11.6, 171.4]], 0.7), () => 1.42, 0.036));
+  const leftRoad = densify([[-10.8, 170.4], [-6.4, 170.5], leftJoin], 0.7);
+  const rightRoad = densify([rightJoin, [6.6, 171.25], [11.6, 171.4]], 0.7);
+  const hamletJoins: DirtJoin[] = [
+    { x: leftJoin[0], z: leftJoin[1], r: 5.2 },
+    { x: rightJoin[0], z: rightJoin[1], r: 5.2 },
+  ];
+  group.add(dirtRibbon(ROAD, hamletHalf, { y: 0.034, joins: hamletJoins }));
+  const hamletFlare = (s: Sample) => {
+    let boost = 0;
+    for (const j of hamletJoins) {
+      const d = Math.hypot(s.x - j.x, s.z - j.z);
+      if (d < 5.8) {
+        const t = 1 - d / 5.8;
+        boost = Math.max(boost, t * t * 0.55);
+      }
+    }
+    return 1.42 + boost;
+  };
+  group.add(dirtRibbon(leftRoad, hamletFlare, { y: 0.033, joins: hamletJoins }));
+  group.add(dirtRibbon(rightRoad, hamletFlare, { y: 0.033, joins: hamletJoins }));
   for (const soil of soils) group.add(dirtPatch(soil.x, soil.z, soil.w, soil.d, soil.yaw, soil.seed));
   return { group, emitters: batch.emitters, animals, walkers: hamletWalkers() };
 }
@@ -168,7 +196,7 @@ function roadSampleNear(z: number): Sample {
 function joinOnRoad(z: number, side: -1 | 1): [number, number] {
   const s = roadSampleNear(z);
   const yaw = Math.atan2(s.tx, s.tz);
-  const half = (s.z > 157 ? 3.2 : 2.08) + Math.sin(s.dist * 0.13) * 0.28;
+  const half = (s.z > 157 ? 2.72 : 2.08) + Math.sin(s.dist * 0.13) * 0.28;
   const lat = side * (half - 0.38);
   return [s.x + Math.cos(yaw) * lat, s.z - Math.sin(yaw) * lat];
 }
@@ -195,16 +223,24 @@ function buildRoad(batch: InstancedBatch, rng: Rng, host: OutskirtsHost): void {
     }
 
     // Tufos verticais no miolo e nas margens, sem placas coplanares
-    if (rng.chance(0.34)) {
-      grassTuft(batch, rng, p.x + rng.range(-0.45, 0.45), p.z + rng.range(-0.25, 0.25), rng.range(0.14, 0.26));
+    if (rng.chance(0.4)) {
+      grassTuft(batch, rng, p.x + rng.range(-0.55, 0.55), p.z + rng.range(-0.28, 0.28), rng.range(0.14, 0.28));
+    }
+    if (rng.chance(0.3)) {
+      const side = rng.chance(0.5) ? -1 : 1;
+      grassTuft(batch, rng, p.x + nx * side * rng.range(half * 0.4, half * 0.9), p.z + nz * side * rng.range(half * 0.4, half * 0.9), rng.range(0.12, 0.22));
     }
     if (i % 2 === 0) {
       const side = rng.chance(0.5) ? -1 : 1;
-      grassTuft(batch, rng, p.x + nx * side * (half + rng.range(0.35, 1.15)), p.z + nz * side * (half + rng.range(0.35, 1.15)), rng.range(0.18, 0.34));
+      grassTuft(batch, rng, p.x + nx * side * (half + rng.range(0.2, 1.35)), p.z + nz * side * (half + rng.range(0.2, 1.35)), rng.range(0.18, 0.36));
     }
     if (i % 2 === 0 && rng.chance(0.75)) {
       const side = rng.chance(0.5) ? -1 : 1;
-      bush(batch, rng, p.x + nx * side * (half + rng.range(1.25, 2.5)), p.z + nz * side * (half + rng.range(1.25, 2.5)), rng.range(0.32, 0.62));
+      bush(batch, rng, p.x + nx * side * (half + rng.range(1.45, 2.7)), p.z + nz * side * (half + rng.range(1.45, 2.7)), rng.range(0.32, 0.62));
+    }
+    if (rng.chance(0.18)) {
+      batch.surface = 'dirt';
+      batch.add('box', rng.pick([0x6a5340, 0x5e4a38, 0x745844]), p.x + nx * rng.range(-0.7, 0.7), 0.038, p.z + nz * rng.range(-0.7, 0.7), rng.range(0.35, 0.7), 0.012, rng.range(0.12, 0.22), yaw, 0, 0, 'flat');
     }
 
     if (p.dist >= nextLamp && p.z < 154) {
@@ -225,9 +261,9 @@ function buildRoad(batch: InstancedBatch, rng: Rng, host: OutskirtsHost): void {
     const p = ROAD[i]!;
     const yaw = Math.atan2(p.tx, p.tz);
     const side = i % 18 < 9 ? -1 : 1;
-    const x = p.x + Math.cos(yaw) * side * rng.range(7.2, 10.5);
-    const z = p.z - Math.sin(yaw) * side * rng.range(7.2, 10.5);
-    if (inPasture(x, z) || inHamlet(x, z) || host.isBlocked(x, z, 1.3) || distanceToRoad(x, z) < 6.4) continue;
+    const x = p.x + Math.cos(yaw) * side * rng.range(8.4, 12.2);
+    const z = p.z - Math.sin(yaw) * side * rng.range(8.4, 12.2);
+    if (inPasture(x, z) || inHamlet(x, z) || host.isBlocked(x, z, 1.3) || distanceToRoad(x, z) < 8.2) continue;
     plantTree(batch, rng, x, z, rng.range(0.82, 1.22));
     host.addCircle(x, z, 0.45);
   }
@@ -248,10 +284,13 @@ function buildCountryside(batch: InstancedBatch, rng: Rng, host: OutskirtsHost, 
     [-28, 168, 10, 6, -0.1],
     [8, 190, 14, 6, 0.12],
   ];
+  const planted: { x: number; z: number; w: number; d: number }[] = [];
   for (const [x, z, w, d, yaw] of plots) {
     if (distanceToRoad(x, z) < 9 || inPasture(x, z)) continue;
     cropPlot(batch, rng, x, z, w, d, yaw, soils);
+    planted.push({ x, z, w, d });
   }
+  const inCrop = (x: number, z: number) => planted.some((p) => Math.abs(x - p.x) < p.w * 0.55 + 1.6 && Math.abs(z - p.z) < p.d * 0.55 + 1.6);
 
   // Pequenas elevações
   for (let i = 0; i < 22; i++) {
@@ -268,19 +307,19 @@ function buildCountryside(batch: InstancedBatch, rng: Rng, host: OutskirtsHost, 
   }
 
   const groves: [number, number, number][] = [
-    [-48, 76, 8], [44, 80, 7], [-50, 116, 9], [48, 98, 8],
-    [-42, 142, 7], [42, 150, 7], [-20, 92, 5], [20, 110, 5],
-    [-54, 94, 6], [54, 130, 6], [-26, 126, 5], [16, 140, 5],
-    [-10, 82, 4], [12, 98, 4], [-52, 168, 6], [50, 172, 6],
-    [-36, 188, 6], [36, 192, 6], [0, 196, 5], [-18, 78, 4],
+    [-48, 76, 9], [44, 80, 8], [-50, 116, 10], [48, 98, 9],
+    [-42, 142, 8], [42, 150, 8], [-20, 92, 5], [20, 110, 5],
+    [-54, 94, 7], [54, 130, 7], [-26, 126, 6], [16, 140, 6],
+    [-10, 82, 4], [12, 98, 4], [-52, 168, 7], [50, 172, 7],
+    [-36, 188, 7], [36, 192, 7], [0, 196, 6], [-18, 78, 4],
     [30, 100, 4], [-8, 132, 4], [-30, 158, 4], [28, 158, 4],
-    [-44, 180, 5], [44, 184, 5], [-14, 148, 3], [18, 92, 3],
+    [-44, 180, 6], [44, 184, 6], [-14, 148, 3], [18, 92, 3],
   ];
   for (const [gx, gz, n] of groves) {
     for (let i = 0; i < n; i++) {
       const x = gx + rng.range(-5.5, 5.5);
       const z = gz + rng.range(-5, 5);
-      if (distanceToRoad(x, z) < 6.2 || inHamlet(x, z) || inPasture(x, z) || host.isBlocked(x, z, 1.4)) continue;
+      if (distanceToRoad(x, z) < 8.4 || inHamlet(x, z) || inPasture(x, z) || inCrop(x, z) || host.isBlocked(x, z, 1.4)) continue;
       plantTree(batch, rng, x, z, rng.range(0.88, 1.28));
       host.addCircle(x, z, 0.45);
     }
@@ -299,7 +338,7 @@ function buildCountryside(batch: InstancedBatch, rng: Rng, host: OutskirtsHost, 
   for (let i = 0; i < 260; i++) {
     const x = rng.range(-58, 58);
     const z = rng.range(66, 198);
-    if (distanceToRoad(x, z) < 4.4 || inHamlet(x, z) || inPasture(x, z) || host.isBlocked(x, z, 0.8)) continue;
+    if (distanceToRoad(x, z) < 5.2 || inHamlet(x, z) || inPasture(x, z) || host.isBlocked(x, z, 0.8)) continue;
     if (rng.chance(0.62)) bush(batch, rng, x, z, rng.range(0.42, 0.95));
     else rockCluster(batch, rng, host, x, z);
   }
@@ -333,14 +372,15 @@ function cropPlot(batch: InstancedBatch, rng: Rng, x: number, z: number, w: numb
 }
 
 function cropPlant(f: Frame, rng: Rng, lx: number, lz: number): void {
-  const h = rng.range(0.46, 0.78);
+  const h = rng.range(0.62, 1.08);
   const leaf = rng.pick(CROP);
-  f.put('taper', 0x5a6a32, lx, h * 0.42, lz, 0.07, h * 0.84, 0.07, 0, 0, 0, 'solid', 'straw');
+  f.put('taper', 0x5a6a32, lx, h * 0.46, lz, 0.055, h * 0.92, 0.055, 0, 0, 0, 'solid', 'straw');
   f.batch.surface = 'foliage';
-  f.put('ball', leaf, lx + rng.range(-0.05, 0.05), h * 0.78, lz, rng.range(0.28, 0.42), rng.range(0.22, 0.34), rng.range(0.26, 0.4));
-  f.put('ball', shade(leaf, rng.range(-0.04, 0.08)), lx + rng.range(-0.12, 0.12), h * 1.04, lz + rng.range(-0.1, 0.1), 0.2, 0.16, 0.2);
-  if (rng.chance(0.55)) {
-    f.put('ball', shade(leaf, -0.06), lx + rng.range(-0.14, 0.14), h * 0.62, lz + rng.range(-0.12, 0.12), 0.16, 0.12, 0.16);
+  f.put('ball', leaf, lx + rng.range(-0.04, 0.04), h * 0.72, lz, rng.range(0.22, 0.34), rng.range(0.28, 0.42), rng.range(0.2, 0.32));
+  f.put('ball', shade(leaf, rng.range(-0.04, 0.08)), lx + rng.range(-0.1, 0.1), h * 1.02, lz + rng.range(-0.08, 0.08), 0.16, 0.22, 0.16);
+  f.put('ball', shade(leaf, -0.05), lx + rng.range(-0.12, 0.12), h * 0.58, lz + rng.range(-0.1, 0.1), 0.14, 0.18, 0.14);
+  if (rng.chance(0.6)) {
+    f.put('ball', shade(leaf, 0.05), lx + rng.range(-0.08, 0.08), h * 1.16, lz + rng.range(-0.06, 0.06), 0.12, 0.16, 0.12);
   }
 }
 
@@ -446,12 +486,12 @@ function buildHamlet(batch: InstancedBatch, rng: Rng, host: OutskirtsHost, anima
   for (let i = 0; i < 28; i++) {
     const x = rng.range(-26, 28);
     const z = rng.range(152, 188);
-    if (distanceToRoad(x, z) < 4.4 || host.isBlocked(x, z, 0.7)) continue;
+    if (distanceToRoad(x, z) < 5.4 || host.isBlocked(x, z, 0.7)) continue;
     bush(batch, rng, x, z, rng.range(0.38, 0.78));
   }
 
   for (const [x, z] of [[-22, 156], [24.5, 166], [-20.5, 180], [12, 186], [-6, 152], [27, 154], [-26, 172], [-28, 186], [4, 190], [32, 170], [-18, 188], [18, 190], [-30, 160], [30, 162], [-8, 186]] as const) {
-    if (distanceToRoad(x, z) < 5 || inPasture(x, z) || host.isBlocked(x, z, 1.3)) continue;
+    if (distanceToRoad(x, z) < 7.2 || inPasture(x, z) || host.isBlocked(x, z, 1.3)) continue;
     plantTree(batch, rng, x, z, rng.range(0.92, 1.15));
     host.addCircle(x, z, 0.45);
   }

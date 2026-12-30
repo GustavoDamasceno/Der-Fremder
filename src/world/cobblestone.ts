@@ -112,3 +112,33 @@ function paved(geo: THREE.BufferGeometry, tint: number): THREE.Mesh {
 export function cobblePath(w: number, d: number, x: number, y: number, z: number, tint = 0xffffff): THREE.Mesh {
   return paved(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(x, y, z), tint);
 }
+
+export type CobbleSample = { x: number; z: number; tx: number; tz: number };
+
+/** Faixa contínua de paralelepípedos, com UVs de mundo para emendar a rua existente. */
+export function cobbleRibbon(samples: CobbleSample[], half: number, y = 0.04): THREE.Mesh {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i]!;
+    const yaw = Math.atan2(s.tx, s.tz);
+    const nx = Math.cos(yaw);
+    const nz = -Math.sin(yaw);
+    pos.push(s.x - nx * half, y, s.z - nz * half, s.x + nx * half, y, s.z + nz * half);
+  }
+  for (let i = 0; i < samples.length - 1; i++) {
+    const a = i * 2;
+    idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(samples.length * 4), 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = paved(geo, 0xffffff);
+  const mat = mesh.material as THREE.MeshStandardMaterial;
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = -1;
+  mat.polygonOffsetUnits = -1;
+  return mesh;
+}

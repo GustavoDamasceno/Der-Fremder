@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { cobblePath } from './cobblestone';
+import { isOnWingRoad } from './wings';
 import { InstancedBatch, Rng, shade } from './InstancedBatch';
 import { addParkedCart, skipParkedCart, CART_LENGTH, CART_WIDTH, CartTraffic } from './horseCarts';
 import { buildProceduralBuilding, rollBuilding, type BuildingSpec, type BuildingStyle } from './proceduralBuildings';
@@ -22,6 +23,13 @@ const ROADS: Road[] = [
 const ROAD_Y = 0.04;
 const WALK_H = 0.1;
 const FLAGSTONES = [0xb4a890, 0xaca088, 0xbcb09a, 0xa69a84, 0xb0a48c];
+/** A pedra da avenida norte termina na borda do shtetl; o restante vira terra. */
+const VILLAGE_PAVE = 63;
+
+function pavedSpan(r: Road): [number, number] {
+  if (r.axis === 'x' && r.at === 59.5) return [Math.max(r.from, -VILLAGE_PAVE), Math.min(r.to, VILLAGE_PAVE)];
+  return [r.from, r.to];
+}
 const LEAVES = [0x5a7a3a, 0x4c6e3a, 0x6a8440, 0x44663e, 0x76883e];
 
 export interface CityHost {
@@ -186,18 +194,22 @@ export class CityScape {
     const deco = new Rng(77);
     for (const r of ROADS) {
       const cross = this.crossings(r);
+      const [paveFrom, paveTo] = pavedSpan(r);
 
       // Sarjetas de pedra escura junto ao meio-fio
-      for (let t = r.from + 0.4; t < r.to - 0.4; t += 0.8) {
+      for (let t = paveFrom + 0.4; t < paveTo - 0.4; t += 0.8) {
         if (cross.some((c) => Math.abs(t - c) < 3.3)) continue;
-        for (const s of [-1, 1]) this.strip(r, t, s * (r.half - 0.2), 0.74, 0.36, y, 0.02, deco.pick([0x8e7e6c, 0x84756a, 0x978874]));
+        for (const s of [-1, 1]) {
+          if (r.axis === 'x' && r.at === 59.5 && s > 0 && Math.abs(t) < 3.5) continue;
+          this.strip(r, t, s * (r.half - 0.2), 0.74, 0.36, y, 0.02, deco.pick([0x8e7e6c, 0x84756a, 0x978874]));
+        }
       }
 
       // Calçada em lajotas + meio-fio, recortada exatamente nos cruzamentos
       for (const s of [-1, 1]) {
         const o = s * (r.half + r.walk / 2);
         const fixed = r.at + o;
-        let spans: [number, number][] = [[r.from, r.to]];
+        let spans: [number, number][] = [[paveFrom, paveTo]];
         for (const q of ROADS) {
           if (q.axis === r.axis || fixed < q.from - 0.01 || fixed > q.to + 0.01) continue;
           // Nos cantos, só a rua leste–oeste desenha a calçada
@@ -215,6 +227,7 @@ export class CityScape {
           for (let i = 0; i < count; i++) {
             const t = a + tl * (i + 0.5);
             const [x, z] = along(r, t, o);
+            if (r.axis === 'x' && r.at === 59.5 && s > 0 && Math.abs(t) < 3.5) continue;
             if (Math.abs(x) < 64 && this.host.isBlocked(x, z, 0.3)) continue;
             this.strip(r, t, o, tl, r.walk, (WALK_H - 0.015) / 2, WALK_H - 0.015, 0x9a8a72);
             // Lajes irregulares em duas fiadas
@@ -345,7 +358,7 @@ export class CityScape {
       const k = Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
       const x = (Math.cos(a) / k) * d;
       const z = (Math.sin(a) / k) * d;
-      if (z < -68 || (z > 60 && Math.abs(x) < 75) || isOnRoad(x, z, 2)) continue;
+      if (z < -68 || (z > 60 && Math.abs(x) < 75) || isOnRoad(x, z, 2) || isOnWingRoad(x, z, 6.2)) continue;
       this.tree(x, z, 1.3, false);
     }
     for (let i = 0, n = 0; i < 400 && n < 40; i++) {
@@ -365,11 +378,13 @@ export class CityScape {
     this.buildStreetFurniture();
     const group = this.batch.build('city');
     for (const r of ROADS) {
-      const rc = roadRect(r, 0);
+      const [paveFrom, paveTo] = pavedSpan(r);
+      const paved: Road = { ...r, from: paveFrom, to: paveTo };
+      const rc = roadRect(paved, 0);
       // Leve diferença de altura evita cintilação nos cruzamentos
       group.add(cobblePath(rc.maxX - rc.minX, rc.maxZ - rc.minZ, (rc.minX + rc.maxX) / 2, ROAD_Y + (r.axis === 'z' ? 0.004 : 0), (rc.minZ + rc.maxZ) / 2));
     }
-    this.traffic = new CartTraffic(this.cartRng, ROAD_Y, 59.5, 105);
+    this.traffic = new CartTraffic(this.cartRng, ROAD_Y, 59.5, 58);
     group.add(this.traffic.group);
     return group;
   }
