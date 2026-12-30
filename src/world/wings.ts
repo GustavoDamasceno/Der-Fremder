@@ -42,6 +42,35 @@ const EAST_FARM = densify([[EAST_FARM_J.x, EAST_FARM_J.z], [149.2, EAST_FARM_J.z
 const WEST_FARM = densify([[WEST_FARM_J.x, WEST_FARM_J.z], [-146.4, WEST_FARM_J.z + 4.6], [-148, 16], [-152, 30], [-146, 42]], 0.9);
 const WEST_SOUTH = densify([[WEST_SOUTH_J.x, WEST_SOUTH_J.z], [-151.1, WEST_SOUTH_J.z - 4.6], [-152, -18], [-148, -30], [-150, -38]], 0.9);
 
+function stitchRoads(...parts: { x: number; z: number }[][]): { x: number; z: number }[] {
+  const out: { x: number; z: number }[] = [];
+  for (const part of parts) {
+    for (const p of part) {
+      const last = out[out.length - 1];
+      if (last && Math.hypot(p.x - last.x, p.z - last.z) < 0.35) continue;
+      out.push({ x: p.x, z: p.z });
+    }
+  }
+  return out;
+}
+
+function citySpan(x0: number, x1: number, z: number): { x: number; z: number }[] {
+  const pts: { x: number; z: number }[] = [];
+  const step = x1 >= x0 ? 2 : -2;
+  for (let x = x0; step > 0 ? x <= x1 : x >= x1; x += step) pts.push({ x, z });
+  return pts;
+}
+
+/** Rotas longas: ala oeste ↔ shtetl ↔ ala leste, pela rua principal e pela avenida norte. */
+export function wingCartRoutes(): { x: number; z: number }[][] {
+  const westMain = [...WEST_MAIN].reverse();
+  const westNorth = [...WEST_NORTH].reverse();
+  return [
+    stitchRoads(westMain, citySpan(-62, 66, 0), EAST_MAIN),
+    stitchRoads(westNorth, citySpan(-63, 63, 59.5), EAST_NORTH),
+  ];
+}
+
 const WING_JOINS: DirtJoin[] = [
   { x: EAST_LINK_S.x, z: EAST_LINK_S.z, r: 5.4 },
   { x: EAST_LINK_N.x, z: EAST_LINK_N.z, r: 5.4 },

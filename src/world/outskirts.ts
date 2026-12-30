@@ -89,6 +89,11 @@ function densify(points: [number, number][], step: number): Sample[] {
 
 const ROAD = densify(WAYPOINTS, 0.85);
 
+/** Eixo da trilha norte, para carroças e viajantes entre as duas vilas. */
+export function northTrailRoute(): { x: number; z: number }[] {
+  return [{ x: 0.1, z: 59.5 }, ...ROAD.map((p) => ({ x: p.x, z: p.z }))];
+}
+
 export function distanceToRoad(x: number, z: number): number {
   let best = Infinity;
   for (let i = 0; i < ROAD.length - 1; i++) {

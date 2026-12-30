@@ -30,8 +30,10 @@ export function applyWalkCycle(
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 import { buildProceduralBuilding, rollBuilding, type BuildingOptions, type BuildingStyle } from './proceduralBuildings';
-import { buildOutskirts, roadClearRects, type HamletWalker, type PastureSpot } from './outskirts';
-import { buildWings, wingClearRects } from './wings';
+import { buildOutskirts, northTrailRoute, roadClearRects, type HamletWalker, type PastureSpot } from './outskirts';
+import { buildWings, wingCartRoutes, wingClearRects } from './wings';
+import { RouteCartTraffic } from './horseCarts';
+import { Rng } from './InstancedBatch';
 
 export interface Collider {
   minX: number;
@@ -536,6 +538,7 @@ export class ShtetlWorld {
   private readonly hamletFolk: HamletPerson[] = [];
   private outskirtsEmitters: Emitter[] = [];
   private wingsEmitters: Emitter[] = [];
+  private routeTraffic: RouteCartTraffic | null = null;
   private grass: DynamicGrass | null = null;
   private readonly city = new CityScape({
     isBlocked: (x, z, r) => this.collidesSolid(x, z, r),
@@ -648,6 +651,8 @@ export class ShtetlWorld {
     this.scene.add(this.city.build());
     this.buildOutskirtsRegion();
     this.buildWingsRegion();
+    this.buildExpansionNpcs();
+    this.buildRouteTraffic();
 
     // Empacota o shtetl num grupo (cenário separado da sinagoga / escola)
     this.packOutdoor();
@@ -799,6 +804,17 @@ export class ShtetlWorld {
     this.wingsEmitters = built.emitters;
     for (const spot of built.animals) this.addPastureAnimal(spot);
     for (const walker of built.walkers) this.addHamletPerson(walker);
+  }
+
+  /** Carroças com viajantes entre as alas, a avenida norte e a segunda vila. */
+  private buildRouteTraffic(): void {
+    this.routeTraffic = new RouteCartTraffic(
+      new Rng(2044),
+      [...wingCartRoutes(), northTrailRoute()],
+      0.04,
+      2,
+    );
+    this.scene.add(this.routeTraffic.group);
   }
 
   private addHamletPerson(walker: HamletWalker): void {
@@ -2634,6 +2650,56 @@ export class ShtetlWorld {
     // Reb Leyzer vive dentro da escola (buildSchoolInterior)
   }
 
+  /** Moradores novos das expansões — todos conversáveis, sem alterar o elenco antigo. */
+  private buildExpansionNpcs(): void {
+    const place = (
+      id: NpcId,
+      name: string,
+      style: PersonStyle,
+      x: number,
+      z: number,
+      patrol?: { x: number; z: number }[],
+      look?: MakePersonOpts,
+      routine?: Parameters<CharacterRig['setRoutine']>[0],
+      seat?: number,
+    ) => {
+      const npc = this.addNpc(id, name, style, x, z, true, patrol, undefined, look);
+      if (routine) npc.rig?.setRoutine(routine);
+      if (seat != null && npc.rig) npc.rig.seatHeight = seat;
+      return npc;
+    };
+
+    place('yankl', 'Yankl', 'yankl', -16, 80, undefined, undefined, ['work', 'handsOnHips']);
+    place('hinde', 'Hinde', 'hinde', -12, 104, undefined, undefined, ['work', 'idle']);
+    place('noteh', 'Noteh', 'noteh', 16, 122, undefined, undefined, ['handsOnHips', 'count']);
+    place('peshe', 'Peshe', 'peshe', 2, 78, [
+      { x: 2, z: 78 }, { x: -1, z: 98 }, { x: -3, z: 118 }, { x: 2, z: 138 }, { x: 3, z: 154 }, { x: 0, z: 120 },
+    ]);
+    place('fayvl', 'Fayvl', 'fayvl', -6.2, 166.2, [
+      { x: -6.2, z: 166.2 }, { x: -2.4, z: 169.4 }, { x: 1.6, z: 166.8 }, { x: -3.8, z: 163.6 },
+    ], { child: true });
+    place('zelde', 'Zelde', 'zelde', -3.1, 168.5, undefined, undefined, ['sit'], 0.42);
+
+    place('kalmen', 'Kalmen', 'kalmen', 148, 16, undefined, undefined, ['work', 'armsCrossed']);
+    place('gitl', 'Gitl', 'gitl', 124.5, -10.2, undefined, undefined, ['sew', 'think']);
+    place('yoysef', 'Yoysef', 'yoysef', 128, 8, [
+      { x: 128, z: 8 }, { x: 132, z: 12 }, { x: 126, z: 16 }, { x: 122, z: 10 },
+    ], { child: true });
+    place('bashe', 'Bashe', 'bashe', 138, -36, undefined, undefined, ['idle', 'work']);
+    place('alter', 'Alter', 'alter', 131.2, -17.4, undefined, undefined, ['sit'], 0.42);
+    place('mortkhe', 'Mortkhe', 'mortkhe', 86, 4, [
+      { x: 86, z: 4 }, { x: 112, z: 5 }, { x: 138, z: 3 }, { x: 112, z: 1 }, { x: 86, z: 2 },
+    ]);
+
+    place('elye', 'Elye', 'elye', -146, 14, undefined, undefined, ['work', 'handsOnHips']);
+    place('toybe', 'Toybe', 'toybe', -116, 22, undefined, undefined, ['offer', 'count']);
+    place('mine', 'Mine', 'mine', -124, 32, [
+      { x: -124, z: 32 }, { x: -120, z: 36 }, { x: -128, z: 34 }, { x: -126, z: 28 },
+    ], { child: true });
+    place('sheyne', 'Sheyne', 'sheyne', -136, -32, undefined, undefined, ['work', 'handsClasped']);
+    place('henekh', 'Henekh', 'henekh', -129.2, 21.8, undefined, undefined, ['sit'], 0.42);
+  }
+
   private static readonly NPC_SOLID_R = 0.72;
 
   /** Vento / interação da grama — chamar todo frame. */
@@ -2647,7 +2713,10 @@ export class ShtetlWorld {
     }
     updateWind(dt, this.isAnyIndoor());
     if (player) { this.clothFocus.x = player.x; this.clothFocus.z = player.z; }
-    if (!this.isAnyIndoor()) this.city.update(dt, player);
+    if (!this.isAnyIndoor()) {
+      this.city.update(dt, player);
+      this.routeTraffic?.update(dt, player);
+    }
   }
 
   /** Começa uma conversa: o morador se vira para o jogador. */

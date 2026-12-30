@@ -230,3 +230,188 @@ export class CartTraffic {
     }
   }
 }
+
+export type CartPoint = { x: number; z: number };
+
+type CachedPath = { pts: CartPoint[]; dist: number[]; length: number };
+type RouteMover = {
+  path: number;
+  s: number;
+  dir: 1 | -1;
+  speed: number;
+  cur: number;
+  phase: number;
+  wait: number;
+  lane: number;
+};
+
+function cachePath(pts: CartPoint[]): CachedPath {
+  const dist = [0];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!;
+    const b = pts[i]!;
+    dist.push(dist[i - 1]! + Math.hypot(b.x - a.x, b.z - a.z));
+  }
+  return { pts, dist, length: dist[dist.length - 1] ?? 0 };
+}
+
+function samplePath(path: CachedPath, s: number): { x: number; z: number; tx: number; tz: number } {
+  const t = Math.max(0, Math.min(path.length, s));
+  let i = 1;
+  while (i < path.dist.length - 1 && path.dist[i]! < t) i++;
+  const a = path.pts[i - 1]!;
+  const b = path.pts[Math.min(i, path.pts.length - 1)]!;
+  const span = (path.dist[i] ?? path.length) - (path.dist[i - 1] ?? 0) || 1;
+  const u = (t - (path.dist[i - 1] ?? 0)) / span;
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len = Math.hypot(dx, dz) || 1;
+  return { x: a.x + dx * u, z: a.z + dz * u, tx: dx / len, tz: dz / len };
+}
+
+/** Carroças que percorrem rotas longas entre as alas, com cocheiro e passageiros. */
+export class RouteCartTraffic {
+  readonly group = new THREE.Group();
+  private readonly paths: CachedPath[];
+  private readonly movers: RouteMover[] = [];
+  private readonly sets: { mesh: THREE.InstancedMesh; slots: Slot[] }[] = [];
+  private readonly bases: THREE.Matrix4[] = [];
+  private readonly out = new THREE.Matrix4();
+  private readonly rot = new THREE.Matrix4();
+  private readonly tmp = new THREE.Matrix4();
+
+  constructor(
+    rng: Rng,
+    routes: CartPoint[][],
+    private readonly roadY: number,
+    cartsPerRoute = 2,
+  ) {
+    this.paths = routes.filter((r) => r.length > 1).map(cachePath);
+    const byShape = new Map<Shape, { mover: number; part: Part }[]>();
+    let n = 0;
+    for (let p = 0; p < this.paths.length; p++) {
+      const path = this.paths[p]!;
+      const count = Math.max(1, cartsPerRoute);
+      for (let i = 0; i < count; i++) {
+        const dir: 1 | -1 = i % 2 ? -1 : 1;
+        const speed = rng.range(2.4, 3.3);
+        const s = path.length * ((i + 1) / (count + 1));
+        this.movers.push({
+          path: p,
+          s,
+          dir,
+          speed,
+          cur: speed,
+          phase: rng.range(0, 6),
+          wait: rng.range(0.2, 1.4),
+          lane: 1.05,
+        });
+        this.bases.push(new THREE.Matrix4());
+        for (const part of cartParts(rng, KINDS[n % KINDS.length])) {
+          if (!byShape.has(part.shape)) byShape.set(part.shape, []);
+          byShape.get(part.shape)!.push({ mover: n, part });
+        }
+        n++;
+      }
+    }
+    const col = new THREE.Color();
+    for (const [shape, list] of byShape) {
+      const geo = makeGeometry(shape);
+      geo.setAttribute('aSurf', new THREE.InstancedBufferAttribute(Float32Array.from(list.flatMap(({ part }, i) => {
+        const seed = (i * 0.618034) % 1;
+        return [surfaceId(part.s), ageOf(seed), seed];
+      })), 3));
+      const mesh = new THREE.InstancedMesh(geo, batchMaterial(shape), list.length);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      const slots = list.map(({ mover, part: p }, index) => {
+        mesh.setColorAt(index, col.setHex(pigment(p.color, p.s)));
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.rx, 0, p.rz, 'YXZ'));
+        return { mover, index, anim: p.anim, local: new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q, new THREE.Vector3(p.sx, p.sy, p.sz)) };
+      });
+      this.sets.push({ mesh, slots });
+      this.group.add(mesh);
+    }
+    this.update(0);
+  }
+
+  /** Posições atuais, para testes e verificação. */
+  positions(): { x: number; z: number }[] {
+    return this.movers.map((c) => {
+      const pose = this.poseOf(c);
+      return { x: pose.x, z: pose.z };
+    });
+  }
+
+  private poseOf(c: RouteMover): { x: number; z: number; yaw: number } {
+    const path = this.paths[c.path]!;
+    const look = samplePath(path, c.s + c.dir * 2.4);
+    const here = samplePath(path, c.s);
+    const tx = (look.x - here.x) || here.tx * c.dir;
+    const tz = (look.z - here.z) || here.tz * c.dir;
+    const len = Math.hypot(tx, tz) || 1;
+    const hx = tx / len;
+    const hz = tz / len;
+    return {
+      x: here.x - hz * c.lane * c.dir,
+      z: here.z + hx * c.lane * c.dir,
+      yaw: Math.atan2(hx, hz),
+    };
+  }
+
+  update(dt: number, player?: { x: number; z: number }): void {
+    this.movers.forEach((c, i) => {
+      const path = this.paths[c.path]!;
+      if (c.wait > 0) {
+        c.wait -= dt;
+        c.cur += (0 - c.cur) * Math.min(1, dt * 4);
+      } else {
+        let gap = Infinity;
+        const pose = this.poseOf(c);
+        if (player) {
+          const ahead = (player.x - pose.x) * Math.sin(pose.yaw) + (player.z - pose.z) * Math.cos(pose.yaw);
+          const side = Math.abs((player.x - pose.x) * Math.cos(pose.yaw) - (player.z - pose.z) * Math.sin(pose.yaw));
+          if (ahead > -1 && side < 2.4) gap = ahead;
+        }
+        for (const o of this.movers) {
+          if (o === c || o.path !== c.path || o.dir !== c.dir) continue;
+          const ahead = (o.s - c.s) * c.dir;
+          if (ahead > 0) gap = Math.min(gap, ahead - 6);
+        }
+        const target = gap < 5 ? 0 : gap < 10 ? c.speed * 0.5 : c.speed;
+        c.cur += (target - c.cur) * Math.min(1, dt * (target < c.cur ? 6 : 1.5));
+        c.s += c.dir * c.cur * dt;
+        if (c.s >= path.length) {
+          c.s = path.length;
+          c.dir = -1;
+          c.wait = 1.1 + (i % 3) * 0.35;
+        } else if (c.s <= 0) {
+          c.s = 0;
+          c.dir = 1;
+          c.wait = 1.1 + (i % 3) * 0.35;
+        }
+      }
+      c.phase += c.cur * dt * 2.6;
+      const pose = this.poseOf(c);
+      this.bases[i]!.makeRotationY(pose.yaw).setPosition(pose.x, this.roadY, pose.z);
+    });
+    for (const { mesh, slots } of this.sets) {
+      for (const s of slots) {
+        let local = s.local;
+        if (s.anim) {
+          const mv = this.movers[s.mover]!;
+          const ph = mv.phase;
+          const ang = s.anim.kind === 'leg' ? Math.sin(ph + s.anim.phase) * 0.3 * Math.min(1, mv.cur) : ph * 0.8;
+          this.rot.makeRotationX(ang);
+          const e = this.rot.elements;
+          e[13] = s.anim.py - (e[5]! * s.anim.py + e[9]! * s.anim.pz);
+          e[14] = s.anim.pz - (e[6]! * s.anim.py + e[10]! * s.anim.pz);
+          local = this.tmp.multiplyMatrices(this.rot, s.local);
+        }
+        mesh.setMatrixAt(s.index, this.out.multiplyMatrices(this.bases[s.mover]!, local));
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+}

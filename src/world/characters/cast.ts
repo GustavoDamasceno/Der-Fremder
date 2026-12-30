@@ -2,7 +2,10 @@ import type { PoseName } from './poses';
 
 export type PersonStyle =
   | 'rivke' | 'yankev' | 'tsipe' | 'shloyme' | 'player' | 'mendl' | 'khaye' | 'berl' | 'sora' | 'leib' | 'dina'
-  | 'hazan' | 'baal' | 'rav' | 'soyker' | 'rokhel' | 'feldsher' | 'melamed' | 'shnayder' | 'freyde' | 'motl';
+  | 'hazan' | 'baal' | 'rav' | 'soyker' | 'rokhel' | 'feldsher' | 'melamed' | 'shnayder' | 'freyde' | 'motl'
+  | 'yankl' | 'hinde' | 'noteh' | 'peshe' | 'fayvl' | 'zelde'
+  | 'kalmen' | 'gitl' | 'yoysef' | 'bashe' | 'alter'
+  | 'elye' | 'toybe' | 'mine' | 'sheyne' | 'henekh' | 'mortkhe';
 
 export type Headwear = 'kasket' | 'kippah' | 'brim' | 'mitznefet' | 'tichel' | 'kerchief';
 export type Garment = 'jacket' | 'kapote' | 'frock' | 'vest' | 'suspenders' | 'dress' | 'blouse';
@@ -129,6 +132,73 @@ export const CAST: Record<PersonStyle, Look> = {
     scale: 0.96, energy: 1.2, smile: 1, garment: 'suspenders', shirt: LINEN, vest: 0x3a5a48,
     head: 'kasket', headColor: 0x3a5a48, beard: 'short', beardColor: 0x3a2a1c, payot: 0.15, rolled: true, boots: true,
     tzitzit: true, scarf: 0xc4a060, prop: 'crate', propSide: 'L', idle: ['handsOnHips', 'idle'], talk: 'gesture', pleased: 'joy' },
+
+  // Expansões — agricultores, pastores, viajantes, crianças, artesãos e idosos
+  yankl: { coat: 0x5a4a32, accent: 0xc4b08a, hair: 0x3a2a1c, skin: 0xd4a878, iris: 0x4a5a3a, lip: 0x8a6058, pants: 0x2a2420,
+    girth: 1.08, energy: 0.95, smile: 0.6, garment: 'suspenders', shirt: 0xd8c9a8, vest: 0x5a4a32,
+    head: 'kasket', headColor: 0x4a3a28, beard: 'short', payot: 0.14, rolled: true, boots: true, tzitzit: true,
+    extras: ['belt'], idle: ['work', 'handsOnHips', 'work'], talk: 'gesture', pleased: 'nod' },
+  hinde: { coat: 0x6a4a3a, accent: 0xd8c4a0, hair: 0x4a3020, skin: 0xe0b890, iris: 0x4a5a3a, lip: 0xa85a58, pants: 0x3a2a32,
+    female: true, scale: 0.94, energy: 0.9, smile: 0.7, garment: 'dress', hem: 0.12,
+    head: 'tichel', headColor: 0xd8c4a0, band: 0x6a4a3a, apron: 0xe8dcc8, shawl: 0x8a6a4a, prop: 'jug', propSide: 'R',
+    idle: ['work', 'idle'], talk: 'gesture', pleased: 'joy' },
+  noteh: { coat: 0x3a4a58, accent: 0xc9a227, hair: 0x2a1c14, skin: 0xd8b090, iris: 0x3a4a5a, lip: 0x8a6058, pants: 0x2a2a32,
+    scale: 1.01, energy: 1.0, smile: 0.7, garment: 'vest', vest: 0x3a4a58, shirt: LINEN,
+    head: 'kasket', headColor: 0x2a3a48, beard: 'short', payot: 0.15, boots: true, extras: ['belt'],
+    idle: ['handsOnHips', 'count'], talk: 'gesture', pleased: 'joy' },
+  peshe: { coat: 0x4a5a6a, accent: 0xd8c090, hair: 0x3a2418, skin: 0xe4c0a0, iris: 0x4a5a6a, lip: 0xb85a68, pants: 0x2a2a32,
+    female: true, scale: 0.93, energy: 1.05, smile: 0.8, garment: 'blouse', shirt: 0xf0e6d4, vest: 0x4a5a6a, hem: 0.12,
+    head: 'kerchief', headColor: 0x6a7a8a, band: 0xe8d9b8, extras: ['satchel', 'braid'],
+    idle: ['idle', 'handsBehind'], talk: 'gesture', pleased: 'joy' },
+  fayvl: { coat: 0x6a5a3a, accent: 0xc9a227, hair: 0x2a1c14, skin: 0xe8c4a0, iris: 0x3a5a4a, lip: 0x9a5a55, pants: 0x2a2a32,
+    scale: 0.84, energy: 1.25, smile: 1, garment: 'vest', vest: 0x6a5a3a, head: 'kippah', headColor: 0x3a2a1c,
+    payot: 0.12, tzitzit: true, idle: ['idle', 'wave'], talk: 'gesture', pleased: 'joy' },
+  zelde: { coat: 0x5a3a48, accent: 0xd8c4a0, hair: 0xb0a898, skin: 0xd8b090, iris: 0x4a3a2a, lip: 0xa85a58, pants: 0x3a2a32,
+    female: true, scale: 0.9, girth: 1.08, stoop: 0.14, energy: 0.5, smile: 0.4, garment: 'dress', hem: 0.08,
+    head: 'tichel', headColor: 0xe8dcc8, band: 0x5a3a48, shawl: 0x7a6a58, extras: ['brooch'],
+    idle: ['sit', 'handsClasped'], pleased: 'nod' },
+  kalmen: { coat: 0x4a3a28, accent: 0xb8a070, hair: 0x2a2218, skin: 0xd4a878, iris: 0x3a4a3a, lip: 0x8a6058, pants: 0x242018,
+    girth: 1.1, energy: 0.9, smile: 0.5, garment: 'suspenders', shirt: 0xc4b08a, vest: 0x4a3a28,
+    head: 'kasket', headColor: 0x3a2a1c, beard: 'full', payot: 0.16, boots: true, rolled: true,
+    idle: ['work', 'armsCrossed'], talk: 'gesture', pleased: 'nod' },
+  gitl: { coat: 0x3a5a58, accent: 0xe8d9b8, hair: 0x4a2a18, skin: 0xe4c0a0, iris: 0x4a5a4a, lip: 0xa85a60, pants: 0x3a2a32,
+    female: true, scale: 0.95, energy: 0.85, smile: 0.7, garment: 'blouse', shirt: 0xece4d0, vest: 0x3a5a58, hem: 0.14,
+    head: 'tichel', headColor: 0xe8d9b8, band: 0x3a5a58, apron: 0xd8c9a8, prop: 'cloth', propSide: 'L', extras: ['tape'],
+    idle: ['sew', 'think'], talk: 'gesture', pleased: 'joy' },
+  yoysef: { coat: 0x3a4a6a, accent: 0xc4a060, hair: 0x3a2418, skin: 0xe8c8a8, iris: 0x3a5a6a, lip: 0x9a5a55, pants: 0x2a2a32,
+    scale: 0.82, energy: 1.3, smile: 1, garment: 'jacket', hem: 0.8, head: 'kasket', headColor: 0x3a4a6a,
+    payot: 0.11, tzitzit: true, idle: ['idle', 'count'], talk: 'talk', pleased: 'joy' },
+  bashe: { coat: 0x5a4a58, accent: 0xd4a080, hair: 0x5a3a28, skin: 0xe0b898, iris: 0x4a3a2a, lip: 0xa85a58, pants: 0x3a2a32,
+    female: true, scale: 0.96, energy: 0.95, smile: 0.8, garment: 'dress', hem: 0.12,
+    head: 'kerchief', headColor: 0xd4a080, band: 0x5a4a58, shawl: 0x6a5a48, prop: 'basket', propSide: 'L',
+    idle: ['idle', 'work'], talk: 'gesture', pleased: 'joy' },
+  alter: { coat: 0x3a3a40, accent: 0xc4b08a, hair: 0xd0ccc4, skin: 0xd4a878, iris: 0x3a3a4a, lip: 0x8a6a60, pants: 0x1c1c20,
+    scale: 0.96, stoop: 0.16, energy: 0.45, smile: 0.2, stern: 0.6, garment: 'kapote', hem: 0.4, vest: 0x2a2a30,
+    head: 'kasket', headColor: 0x2a2a30, beard: 'long', payot: 0.2, scarf: 0xc4b08a, boots: true,
+    idle: ['sit', 'think'], pleased: 'nod' },
+  elye: { coat: 0x5a4634, accent: 0xd8c9a8, hair: 0x4a3020, skin: 0xd8b090, iris: 0x4a5a3a, lip: 0x8a6058, pants: 0x2a2420,
+    girth: 1.06, energy: 1.0, smile: 0.7, garment: 'suspenders', shirt: LINEN, vest: 0x5a4634,
+    head: 'brim', headColor: 0x5a4634, beard: 'short', payot: 0.14, boots: true, extras: ['patch'],
+    idle: ['work', 'handsOnHips'], talk: 'gesture', pleased: 'joy' },
+  toybe: { coat: 0x6a3a4a, accent: 0xe8c070, hair: 0x3a2418, skin: 0xe4c0a0, iris: 0x5a4a3a, lip: 0xb85a68, pants: 0x3a2a32,
+    female: true, scale: 0.94, girth: 1.06, energy: 1.05, smile: 0.9, garment: 'dress', hem: 0.1,
+    head: 'tichel', headColor: 0xe8c070, band: 0x6a3a4a, apron: 0xe8dcc8, prop: 'basket', propSide: 'R', extras: ['purse'],
+    idle: ['offer', 'count'], talk: 'gesture', pleased: 'joy' },
+  mine: { coat: 0x7a4a5a, accent: 0xe8c070, hair: 0x4a2a18, skin: 0xe8c8a8, iris: 0x5a6a4a, lip: 0xb85a68, pants: 0x2a2a32,
+    female: true, scale: 0.82, energy: 1.25, smile: 1, garment: 'dress', hem: 0.18,
+    head: 'kerchief', headColor: 0xe8c070, extras: ['braid', 'flowers'], idle: ['idle', 'wave'], pleased: 'joy' },
+  sheyne: { coat: 0x4a5a48, accent: 0xd8c4a0, hair: 0x8a8078, skin: 0xe0b890, iris: 0x4a5a3a, lip: 0xa85a58, pants: 0x3a2a32,
+    female: true, scale: 0.93, stoop: 0.08, energy: 0.75, smile: 0.6, garment: 'dress', hem: 0.1,
+    head: 'tichel', headColor: 0xd8c4a0, band: 0x4a5a48, apron: 0xe8dcc8, shawl: 0x6a5a40, prop: 'jug', propSide: 'L',
+    idle: ['work', 'handsClasped'], talk: 'gesture', pleased: 'nod' },
+  henekh: { coat: 0x4a4038, accent: 0xc4b08a, hair: 0xc8c0b0, skin: 0xd4a878, iris: 0x4a4a3a, lip: 0x8a6a60, pants: 0x2a2a28,
+    scale: 0.95, stoop: 0.15, energy: 0.5, smile: 0.3, stern: 0.5, garment: 'kapote', hem: 0.42,
+    head: 'kasket', headColor: 0x3a342c, beard: 'full', payot: 0.18, scarf: 0xc4b08a, extras: ['glasses'],
+    idle: ['sit', 'handsBehind'], pleased: 'nod' },
+  mortkhe: { coat: 0x3a4a40, accent: 0xc9a227, hair: 0x2a1c14, skin: 0xd8b090, iris: 0x3a4a5a, lip: 0x8a6058, pants: 0x2a2a32,
+    scale: 0.98, energy: 1.15, smile: 0.8, garment: 'jacket', hem: 0.7, vest: 0x3a4a40,
+    head: 'kasket', headColor: 0x2a3a34, beard: 'short', payot: 0.14, boots: true, extras: ['satchel', 'belt'],
+    idle: ['idle', 'handsOnHips'], talk: 'gesture', pleased: 'joy' },
 };
 
 /** Versão infantil do mesmo figurino, para alunos e crianças da escola. */

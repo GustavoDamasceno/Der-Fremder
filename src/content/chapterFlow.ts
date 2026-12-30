@@ -56,6 +56,25 @@ import {
   velvlChat,
   yoslChat,
 } from '../data/dialogue/villagers';
+import {
+  alterChat,
+  basheChat,
+  elyeChat,
+  fayvlChat,
+  gitlChat,
+  henekhChat,
+  hindeChat,
+  kalmenChat,
+  mineChat,
+  mortkheChat,
+  notehChat,
+  pesheChat,
+  sheyneChat,
+  toybeChat,
+  yanklChat,
+  yoysefChat,
+  zeldeChat,
+} from '../data/dialogue/expansion';
 import { GameState } from '../state/GameState';
 
 export type NpcId =
@@ -94,7 +113,24 @@ export type NpcId =
   | 'motl'
   | 'leyzer'
   | 'itsik'
-  | 'golde';
+  | 'golde'
+  | 'yankl'
+  | 'hinde'
+  | 'noteh'
+  | 'peshe'
+  | 'fayvl'
+  | 'zelde'
+  | 'kalmen'
+  | 'gitl'
+  | 'yoysef'
+  | 'bashe'
+  | 'alter'
+  | 'elye'
+  | 'toybe'
+  | 'mine'
+  | 'sheyne'
+  | 'henekh'
+  | 'mortkhe';
 
 /** Moradores secundários — disponíveis em todos os capítulos. */
 const SIDE_DIALOGUES: Partial<Record<NpcId, DialogueTree>> = {
@@ -124,6 +160,23 @@ const SIDE_DIALOGUES: Partial<Record<NpcId, DialogueTree>> = {
   leyzer: leyzerChat,
   itsik: itsikChat,
   golde: goldeChat,
+  yankl: yanklChat,
+  hinde: hindeChat,
+  noteh: notehChat,
+  peshe: pesheChat,
+  fayvl: fayvlChat,
+  zelde: zeldeChat,
+  kalmen: kalmenChat,
+  gitl: gitlChat,
+  yoysef: yoysefChat,
+  bashe: basheChat,
+  alter: alterChat,
+  elye: elyeChat,
+  toybe: toybeChat,
+  mine: mineChat,
+  sheyne: sheyneChat,
+  henekh: henekhChat,
+  mortkhe: mortkheChat,
 };
 
 const DIALOGUES: Record<number, Partial<Record<NpcId, DialogueTree>>> = {

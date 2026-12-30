@@ -425,29 +425,29 @@ body.hud-compact .info-panel {
   display: none;
 }
 
-/* No celular o diálogo fica no centro e deixa o joystick e os botões livres */
+/* No celular o diálogo fica baixo e deixa o joystick e os botões livres */
 body.touch-mode .dialogue {
   left: max(9.6rem, calc(env(safe-area-inset-left) + 9.2rem));
   right: max(6.2rem, calc(env(safe-area-inset-right) + 5.8rem));
-  bottom: max(0.45rem, env(safe-area-inset-bottom));
+  bottom: max(0.35rem, env(safe-area-inset-bottom));
   transform: none;
   width: auto;
-  max-height: calc(100dvh - 2.6rem);
+  max-height: min(52dvh, calc(100dvh - 3.2rem));
   overflow-y: auto;
-  padding: 0.55rem 0.7rem 0.6rem;
+  padding: 0.38rem 0.5rem 0.42rem;
   border-width: 2px;
 }
 
 body.touch-mode .dialogue .speaker {
-  font-size: 0.58rem;
-  margin-bottom: 0.3rem;
+  font-size: 0.4rem;
+  margin-bottom: 0.18rem;
 }
 
 body.touch-mode .dialogue .body,
 body.touch-mode .dialogue .prompt-line {
-  font-size: 0.5rem;
-  line-height: 1.45;
-  margin-bottom: 0.35rem;
+  font-size: 0.34rem;
+  line-height: 1.35;
+  margin-bottom: 0.22rem;
 }
 
 body.touch-mode .dialogue .prompt-line {
@@ -455,31 +455,34 @@ body.touch-mode .dialogue .prompt-line {
 }
 
 body.touch-mode .dialogue .options {
-  gap: 0.12rem;
+  gap: 0.04rem;
 }
 
 body.touch-mode .dialogue .options button {
-  font-size: 0.5rem;
-  padding: 0.22rem 0;
-  min-height: 1.35rem;
+  font-size: 0.34rem;
+  padding: 0.1rem 0;
+  min-height: 0;
+  line-height: 1.35;
 }
 
 body.touch-mode .dialogue .status {
-  top: -1.45rem;
-  font-size: 0.42rem;
+  top: -1.15rem;
+  font-size: 0.3rem;
+  padding: 0.22rem 0.45rem;
 }
 
 body.touch-mode .reaction {
   left: max(9.6rem, calc(env(safe-area-inset-left) + 9.2rem));
   right: max(6.2rem, calc(env(safe-area-inset-right) + 5.8rem));
-  top: 46%;
-  transform: translateY(-50%);
+  top: auto;
+  bottom: max(0.35rem, env(safe-area-inset-bottom));
+  transform: none;
   width: auto;
-  max-height: calc(100dvh - 5rem);
+  max-height: min(42dvh, calc(100dvh - 4.2rem));
   overflow-y: auto;
-  padding: 0.7rem 0.8rem;
-  font-size: 0.5rem;
-  line-height: 1.45;
+  padding: 0.42rem 0.55rem;
+  font-size: 0.34rem;
+  line-height: 1.35;
 }
 
 .glossary {
