@@ -808,11 +808,12 @@ export class ShtetlWorld {
 
   /** Carroças com viajantes entre as alas, a avenida norte e a segunda vila. */
   private buildRouteTraffic(): void {
+    // As 10 carroças da avenida norte seguem até as alas e voltam, sem teleporte no fim do calçamento.
     this.routeTraffic = new RouteCartTraffic(
       new Rng(2044),
       [...wingCartRoutes(), northTrailRoute()],
       0.04,
-      2,
+      [2, 10, 2],
     );
     this.scene.add(this.routeTraffic.group);
   }
@@ -2714,7 +2715,6 @@ export class ShtetlWorld {
     updateWind(dt, this.isAnyIndoor());
     if (player) { this.clothFocus.x = player.x; this.clothFocus.z = player.z; }
     if (!this.isAnyIndoor()) {
-      this.city.update(dt, player);
       this.routeTraffic?.update(dt, player);
     }
   }

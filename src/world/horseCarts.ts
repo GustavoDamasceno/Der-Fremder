@@ -142,94 +142,7 @@ export function addParkedCart(frame: Frame, rng: Rng): void {
   for (const p of cartParts(rng)) frame.put(p.shape, p.color, p.x, p.y, p.z, p.sx, p.sy, p.sz, 0, p.rx, p.rz, 'solid', p.s);
 }
 
-type Mover = { x: number; z: number; dir: 1 | -1; speed: number; cur: number; phase: number };
 type Slot = { mover: number; index: number; local: THREE.Matrix4; anim?: Anim };
-
-/** Carroças em movimento: um InstancedMesh por formato para todas elas. */
-export class CartTraffic {
-  readonly group = new THREE.Group();
-  private readonly movers: Mover[] = [];
-  private readonly sets: { mesh: THREE.InstancedMesh; slots: Slot[] }[] = [];
-  private readonly bases: THREE.Matrix4[] = [];
-  private readonly out = new THREE.Matrix4();
-  private readonly rot = new THREE.Matrix4();
-  private readonly tmp = new THREE.Matrix4();
-
-  constructor(rng: Rng, private readonly roadY: number, roadZ: number, private readonly limit: number) {
-    const n = 10;
-    const byShape = new Map<Shape, { mover: number; part: Part }[]>();
-    for (let i = 0; i < n; i++) {
-      const dir = i % 2 ? 1 : -1;
-      const speed = rng.range(2.6, 3.6);
-      this.movers.push({ x: -limit + 10 + (i >> 1) * ((limit * 2) / (n / 2)) + (dir > 0 ? 0 : 15), z: roadZ + dir * 1.5, dir, speed, cur: speed, phase: rng.range(0, 6) });
-      this.bases.push(new THREE.Matrix4());
-      for (const part of cartParts(rng, KINDS[i % KINDS.length])) {
-        if (!byShape.has(part.shape)) byShape.set(part.shape, []);
-        byShape.get(part.shape)!.push({ mover: i, part });
-      }
-    }
-    const col = new THREE.Color();
-    for (const [shape, list] of byShape) {
-      const geo = makeGeometry(shape);
-      geo.setAttribute('aSurf', new THREE.InstancedBufferAttribute(Float32Array.from(list.flatMap(({ part }, i) => {
-        const seed = (i * 0.618034) % 1;
-        return [surfaceId(part.s), ageOf(seed), seed];
-      })), 3));
-      const mesh = new THREE.InstancedMesh(geo, batchMaterial(shape), list.length);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-      const slots = list.map(({ mover, part: p }, index) => {
-        mesh.setColorAt(index, col.setHex(pigment(p.color, p.s)));
-        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.rx, 0, p.rz, 'YXZ'));
-        return { mover, index, anim: p.anim, local: new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q, new THREE.Vector3(p.sx, p.sy, p.sz)) };
-      });
-      this.sets.push({ mesh, slots });
-      this.group.add(mesh);
-    }
-    this.update(0);
-  }
-
-  update(dt: number, player?: { x: number; z: number }): void {
-    this.movers.forEach((c, i) => {
-      let gap = Infinity;
-      if (player && Math.abs(player.z - c.z) < 2) {
-        const ahead = (player.x - c.x) * c.dir;
-        if (ahead > -1) gap = ahead;
-      }
-      for (const o of this.movers) {
-        if (o === c || o.dir !== c.dir) continue;
-        const ahead = (o.x - c.x) * c.dir;
-        if (ahead > 0) gap = Math.min(gap, ahead - 3);
-      }
-      const target = gap < 5 ? 0 : gap < 9 ? c.speed * 0.5 : c.speed;
-      c.cur += (target - c.cur) * Math.min(1, dt * (target < c.cur ? 6 : 1.5));
-      c.x += c.dir * c.cur * dt;
-      c.phase += c.cur * dt * 2.6;
-      if (c.x > this.limit) c.x = -this.limit;
-      if (c.x < -this.limit) c.x = this.limit;
-      this.bases[i]!.makeRotationY((c.dir * Math.PI) / 2).setPosition(c.x, this.roadY, c.z);
-    });
-    for (const { mesh, slots } of this.sets) {
-      for (const s of slots) {
-        let local = s.local;
-        if (s.anim) {
-          const mv = this.movers[s.mover]!;
-          const ph = mv.phase;
-          const ang = s.anim.kind === 'leg' ? Math.sin(ph + s.anim.phase) * 0.3 * Math.min(1, mv.cur) : ph * 0.8;
-          this.rot.makeRotationX(ang);
-          const e = this.rot.elements;
-          // Translação para girar em torno do pivô
-          e[13] = s.anim.py - (e[5]! * s.anim.py + e[9]! * s.anim.pz);
-          e[14] = s.anim.pz - (e[6]! * s.anim.py + e[10]! * s.anim.pz);
-          local = this.tmp.multiplyMatrices(this.rot, s.local);
-        }
-        mesh.setMatrixAt(s.index, this.out.multiplyMatrices(this.bases[s.mover]!, local));
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-    }
-  }
-}
 
 export type CartPoint = { x: number; z: number };
 
@@ -284,14 +197,19 @@ export class RouteCartTraffic {
     rng: Rng,
     routes: CartPoint[][],
     private readonly roadY: number,
-    cartsPerRoute = 2,
+    cartsPerRoute: number | readonly number[] = 2,
   ) {
-    this.paths = routes.filter((r) => r.length > 1).map(cachePath);
+    const usable = routes
+      .map((route, index) => ({ route, index }))
+      .filter(({ route }) => route.length > 1);
+    this.paths = usable.map(({ route }) => cachePath(route));
     const byShape = new Map<Shape, { mover: number; part: Part }[]>();
     let n = 0;
     for (let p = 0; p < this.paths.length; p++) {
       const path = this.paths[p]!;
-      const count = Math.max(1, cartsPerRoute);
+      const routeIndex = usable[p]!.index;
+      const requested = Array.isArray(cartsPerRoute) ? (cartsPerRoute[routeIndex] ?? 2) : cartsPerRoute;
+      const count = Math.max(1, requested);
       for (let i = 0; i < count; i++) {
         const dir: 1 | -1 = i % 2 ? -1 : 1;
         const speed = rng.range(2.4, 3.3);

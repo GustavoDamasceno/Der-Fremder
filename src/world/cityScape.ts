@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { cobblePath } from './cobblestone';
 import { isOnWingRoad } from './wings';
 import { InstancedBatch, Rng, shade } from './InstancedBatch';
-import { addParkedCart, skipParkedCart, CART_LENGTH, CART_WIDTH, CartTraffic } from './horseCarts';
+import { addParkedCart, skipParkedCart, CART_LENGTH, CART_WIDTH } from './horseCarts';
 import { buildProceduralBuilding, rollBuilding, type BuildingSpec, type BuildingStyle } from './proceduralBuildings';
 
 export type Rect = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -84,7 +84,6 @@ export class CityScape {
   private readonly placed: { x: number; z: number; spec: BuildingSpec }[] = [];
   private readonly props: { x: number; z: number; r: number }[] = [];
   private readonly cartRng = new Rng(1890);
-  private traffic: CartTraffic | null = null;
 
   constructor(private readonly host: CityHost) {}
 
@@ -384,12 +383,6 @@ export class CityScape {
       // Leve diferença de altura evita cintilação nos cruzamentos
       group.add(cobblePath(rc.maxX - rc.minX, rc.maxZ - rc.minZ, (rc.minX + rc.maxX) / 2, ROAD_Y + (r.axis === 'z' ? 0.004 : 0), (rc.minZ + rc.maxZ) / 2));
     }
-    this.traffic = new CartTraffic(this.cartRng, ROAD_Y, 59.5, 58);
-    group.add(this.traffic.group);
     return group;
-  }
-
-  update(dt: number, player?: { x: number; z: number }): void {
-    this.traffic?.update(dt, player);
   }
 }
